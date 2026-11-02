@@ -72,21 +72,16 @@ def _produce_files(root: Path, spec: dict) -> None:
             raise ToolError(f"dist/{item['name']} was not produced")
 
 
-def _build_args(info, base, digest: str | None) -> list[str]:
+def _build_args(info, base) -> list[str]:
+    """
+    Build args in catalog form.
+    """
     declared = set(info.arg_defaults)
-    args: list[str] = []
-    primary = base.build_args[0][0] if base.build_args else None
-    for key, value in base.build_args:
-        if key not in declared:
-            continue
-        if digest and key == primary:
-            # The digest belongs to the hub repo. A bare name such as
-            # base/web-flask@sha256:… is docker.io/base/web-flask, which
-            # does not exist, so the pull is denied.
-            name = value.split(":", 1)[0]
-            value = f"{hub_ref(name)}@{digest}"
-        args.append(f"{key}={value}")
-    return args
+    return [
+        f"{key}={value}"
+        for key, value in base.build_args
+        if key in declared
+    ]
 
 
 def _build_image(
@@ -95,7 +90,6 @@ def _build_image(
     context:        Path,
     dockerfile:     Path,
     tag:            str,
-    digest:         str     | None,
     platform:       str,
 ) -> None:
     info  = parse_dockerfile(dockerfile.read_text(encoding="utf-8"))
@@ -124,7 +118,7 @@ def _build_image(
         "--tag",        tag,
         "--file",       str(dockerfile),
     ]
-    for item in _build_args(info, base, digest):
+    for item in _build_args(info, base):
         argv.extend(["--build-arg", item])
 
     argv.append(str(context))
@@ -139,6 +133,7 @@ def _member_context(root: Path, member: dict) -> tuple[Path, Path]:
     return context, (context / dockerfile_name).resolve()
 
 
+## Main Functions -----------------------------------------------------------------------------------
 def build_challenge(
     root:           Path,
     runner:         Runner  | None = None,
@@ -169,7 +164,6 @@ def build_challenge(
         if errors:
             raise ToolError("\n".join(errors))
 
-        digests = compose.get("fromDigest", {})
         for service in services:
             if not service.built or not service.image:
                 if service.image:
@@ -188,7 +182,6 @@ def build_challenge(
                 context     = context,
                 dockerfile  = dockerfile,
                 tag         = tag,
-                digest      = digests.get(service.name),
                 platform    = platform,
             )
             tags.append(tag)
@@ -211,7 +204,6 @@ def build_challenge(
             context     = context,
             dockerfile  = dockerfile,
             tag         = tag,
-            digest      = (member.get("build") or {}).get("fromDigest"),
             platform    = platform,
         )
         tags.append(tag)

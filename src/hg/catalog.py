@@ -78,10 +78,6 @@ class Builder:
 
 
 ## Constants -------------------------------------------------------------------
-_LATER_BUILDER = "needs a builder stage"
-_LATER_BINARY  = "needs a compiled binary"
-_LATER_CHAIN   = "needs a chain project"
-
 # Column widths shared by the header and every row, so the two stay aligned.
 # ``NOTE`` is the last column and is not padded: it is the only free-form one.
 BASE_WIDTHS  = (24, 10, 28)
@@ -118,6 +114,7 @@ def _base(
     extra_build_args:   tuple[tuple[str, str], ...] = (),
     placement:                str   | None = None,
 ) -> Base:
+    """Create the entry for base image."""
     image = f"{name}:latest"
     build_args = ((_arg_name(name), image),) + extra_build_args
     return Base(
@@ -160,6 +157,7 @@ def _http(name: str, port: int, **kwargs) -> Base:
 def _tcp(name: str, **kwargs) -> Base:
     return _base(
         name,
+        member      = "app",
         ports       = (Port("tcp", 5000),),
         connection  = "nc {host} {port}",
         **kwargs,
@@ -167,51 +165,96 @@ def _tcp(name: str, **kwargs) -> Base:
 
 
 BASES: tuple[Base, ...] = (
-    _http(
-        "base/web-nginx",   80,
+    _http("base/web-nginx",         80,
         template   = "web-nginx",
         flag_owner = "nginx:nginx",
     ),
-    _http(
-        "base/web-php-nginx",   80,
+    _http("base/web-php-nginx",     80,
         template = "web-php-nginx",
     ),
-    _http(
-        "base/web-php-apache",  80,
+    _http("base/web-php-apache",    80,
         template = "web-php-apache",
     ),
-    _http(
-        "base/web-flask",   5000,
+    _http("base/web-flask",       5000,
         template = "web-flask",
     ),
-    _http(
-        "base/web-fastapi", 8000,
+    _http("base/web-fastapi",     8000,
         template = "web-fastapi",
     ),
-    _http(
-        "base/web-express", 8000,
+    _http("base/web-express",     8000,
         template = "web-express",
     ),
-    _http(
-        "base/web-sinatra", 4567,
+    _http("base/web-sinatra",     4567,
         template = "web-sinatra",
     ),
-    _http("base/web-spring", 8080,          reason=_LATER_BUILDER),
-    _http("base/web-native", 8080,          reason=_LATER_BUILDER),
-    _tcp("base/pwn-socat",  category="pwn", reason=_LATER_BINARY),
-    _tcp("base/pwn-xinetd", category="pwn", reason=_LATER_BINARY),
-    _tcp("base/pwn-qemu",   category="pwn", reason=_LATER_BINARY),
-    _tcp(
-        "base/pwn-qemu-system",
-        category = "pwn",
-        reason   = _LATER_BINARY,
+    _http("base/web-django",      8000,
+        template  = "web-django",
+        memory_mb = 384,
+        cpu_mhz   = 500,
     ),
-    _tcp(
-        "base/python-socat",
+    _http("base/web-uwsgi",       8080,
+        template  = "web-uwsgi",
+        memory_mb = 256,
+        cpu_mhz   = 400,
+    ),
+    _http("base/web-openresty",     80,
+        template  = "web-openresty",
+        memory_mb = 256,
+        cpu_mhz   = 400,
+    ),
+    _http("base/web-rails",       3000,
+        template  = "web-rails",
+        memory_mb = 512,
+        cpu_mhz   = 500,
+    ),
+    _http("base/web-tomcat",      8080,
+        template  = "web-tomcat",
+        memory_mb = 768,
+        cpu_mhz   = 1000,
+    ),
+    _http("base/web-spring",      8080,
+        template  = "web-spring",
+        memory_mb = 768,
+        cpu_mhz   = 1000,
+    ),
+    _http("base/web-native",      8080,
+        template = "web-native",
+    ),
+    _tcp("base/pwn-socat",
+        template = "pwn-socat",
+        category = "pwn",
+    ),
+    _tcp("base/pwn-xinetd",
+        template = "pwn-xinetd",
+        category = "pwn",
+    ),
+    _tcp("base/pwn-qemu",
+        template  = "pwn-qemu",
+        category  = "pwn",
+        memory_mb = 256,
+        cpu_mhz   = 400,
+    ),
+    _tcp("base/pwn-qemu-system",
+        template  = "pwn-qemu-system",
+        category  = "pwn",
+        memory_mb = 512,
+        cpu_mhz   = 1000,
+    ),
+    _tcp("base/python-socat",
         template = "python-socat",
     ),
-    _tcp(
-        "base/nodejs-socat",
+    _tcp("base/python-gmpy2",
+        template = "python-gmpy2",
+        category = "crypto",
+        memory_mb = 512,
+        cpu_mhz   = 500,
+    ),
+    _tcp("base/python-numpy",
+        template  = "python-numpy",
+        memory_mb = 512,
+        cpu_mhz   = 500,
+    ),
+    _tcp("base/nodejs-socat",
         template = "nodejs-socat",
     ),
     # Language runtime bases. 8080 is only a default for `hg challenge scaffold`;
@@ -222,35 +265,45 @@ BASES: tuple[Base, ...] = (
     _http("base/nodejs", 8080, template="nodejs"),
     _http("base/ruby",   8080, template="ruby"),
     _http("base/php",    8080, template="php"),
-    _base(
-        "base/eth",
-        category = "blockchain",
-        reason   = _LATER_CHAIN,
-        ports    = (Port("rpc", 8545), Port("http", 8080)),
+    _base("base/eth",
+        template    = "eth",
+        category    = "blockchain",
+        member      = "chain",
+        ports       = (Port("http", 8080), Port("rpc", 8545)),
+        health_port = 8545,
+        flag_path   = "/flag",
+        memory_mb   = 1024,
+        cpu_mhz     = 1000,
     ),
-    _base(
-        "base/cairo",
-        category = "blockchain",
-        reason   = _LATER_CHAIN,
-        ports    = (Port("rpc", 5050), Port("http", 8080)),
+    _base("base/cairo",
+        template    = "cairo",
+        category    = "blockchain",
+        member      = "chain",
+        ports       = (Port("http", 8080), Port("rpc", 5050)),
+        health_port = 5050,
+        flag_path   = "/flag",
+        memory_mb   = 1024,
+        cpu_mhz     = 1000,
     ),
-    _base(
-        "base/solana",
-        category  =  "blockchain",
-        reason    =  _LATER_CHAIN,
-        ports     =  (Port("rpc", 8899), Port("http", 8080)),
-        platforms = ("linux/amd64",),
+    _base("base/solana",
+        template    = "solana",
+        category    = "blockchain",
+        member      = "chain",
+        ports       = (Port("http", 8080), Port("rpc", 8899)),
+        health_port = 8899,
+        flag_path   = "/flag",
+        memory_mb   = 1024,
+        cpu_mhz     = 1000,
+        platforms   = ("linux/amd64",),
     ),
-    _base(
-        "bot/xss-puppet",
+    _base("bot/xss-puppet",
         category  = "web",
         reason    = "companion service, not a primary challenge base",
         ports     = (Port("report", 3000, publish=False),),
         memory_mb = 2048,
         cpu_mhz   = 500,
     ),
-    _base(
-        "range/root",
+    _base("range/root",
         category    = "range",
         runtime     = "scenario",
         member      = "box",
@@ -264,8 +317,7 @@ BASES: tuple[Base, ...] = (
         cpu_mhz     = 500,
         placement   = "kata",
     ),
-    _base(
-        "range/debian",
+    _base("range/debian",
         template         = "range-debian",
         category         = "range",
         runtime          = "scenario",
@@ -319,6 +371,19 @@ BUILDERS: tuple[Builder, ...] = (
 
 BY_BUILDER_NAME  = {builder.name:  builder for builder in BUILDERS}
 BY_BUILDER_IMAGE = {builder.image: builder for builder in BUILDERS}
+
+
+def _short_names(items: Iterable[Base | Builder]) -> list[str]:
+    """
+    The leaf names a user may type, dropping any that are ambiguous.
+
+    ``find_base`` accepts the short form (`debian` for `range/debian`) only
+    when it resolves to one base, so a name that would be rejected is not
+    offered. 
+    ``find_builder`` uses the same rule (`cpp` for `builder/cpp`).
+    """
+    leaves = [item.name.split("/", 1)[-1] for item in items]
+    return sorted(name for name in set(leaves) if leaves.count(name) == 1)
 
 
 ## Main Functions --------------------------------------------------------------
@@ -393,21 +458,10 @@ def require_template(name: str) -> Base:
     return base
 
 
-def _short_names(items: Iterable[Base | Builder]) -> list[str]:
-    """
-    The leaf names a user may type, dropping any that are ambiguous.
-
-    ``find_base`` accepts the short form (`debian` for `range/debian`) only
-    when it resolves to one base, so a name that would be rejected is not
-    offered. 
-    ``find_builder`` uses the same rule (`cpp` for `builder/cpp`).
-    """
-    leaves = [item.name.split("/", 1)[-1] for item in items]
-    return sorted(name for name in set(leaves) if leaves.count(name) == 1)
-
 def base_names() -> list[str]:
     """Every base name, in the short form `hg bases pull` accepts."""
     return _short_names(BASES)
+
 
 def templates() -> list[str]:
     """
@@ -423,6 +477,7 @@ def templates() -> list[str]:
 def scaffold_bases() -> list[str]:
     """The names ``hg challenge scaffold --base`` accepts, including ``none``."""
     return sorted((*templates(), "none"))
+
 
 def base_rows() -> list[tuple[str, str, str, str]]:
     """
@@ -457,6 +512,7 @@ def base_header() -> tuple[str, str, str, str]:
         f"{BASE_HEADER[2]:<{BASE_WIDTHS[2]}}",
         BASE_HEADER[3],
     )
+
 
 def builder_for_image(image: str) -> Builder | None:
     """

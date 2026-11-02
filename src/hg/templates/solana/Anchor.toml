@@ -1,0 +1,17 @@
+[toolchain]
+anchor_version = "0.31.1"
+solana_version = "2.2.14"
+
+[features]
+resolution = true
+skip-lint = true
+
+[programs.localnet]
+setup = "GyAa71fuAh3s1VGB2XPRKJh6rkC1syA2YzS7omTTtivT"
+
+[provider]
+cluster = "Localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "echo skip"

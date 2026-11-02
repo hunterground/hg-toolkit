@@ -42,6 +42,8 @@ LEAF_COMMANDS = [
     (["challenge", "clean"], "Stop the challenge and remove its local image."),
     (["challenge", "push"], "Create or update the challenge on the platform."),
     (["challenge", "material"], "Upload the player handout."),
+    (["challenge", "convert"], "Turn a directory, git URL, or archive into a challenge tree."),
+    (["contest", "convert"], "Turn a repository of challenges into a contest."),
 ]
 
 def _description_column(line: str) -> int:

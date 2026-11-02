@@ -4,3 +4,7 @@ __pycache__/
 dist/
 build/
 *.pyc
+.cursor/skills/
+.claude/skills/
+.codex/skills/
+.agents/skills/

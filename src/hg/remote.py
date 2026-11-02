@@ -7,6 +7,7 @@ from hg.api         import Client, NotFound
 from hg.catalog     import CATEGORIES
 from hg.compose     import load_compose, parse_services
 from hg.errors      import ToolError
+from hg.flags       import DEFAULT_PREFIX, PREFIXES, template
 from hg.lint        import load_manifest
 from hg.scaffold    import WRITEUP
 import io
@@ -15,7 +16,7 @@ import uuid
 import zipfile
 
 DIFFICULTY       = {"easy": 3, "medium": 6, "hard": 9}
-FLAG_TEMPLATE    = "hg{%random%}"
+FLAG_TEMPLATE    = template(DEFAULT_PREFIX)
 MAX_UPLOAD_BYTES = 25 << 20
 MAX_HINTS        = 4
 # Fields the contest manifest does not own. An update replaces the row, so
@@ -93,7 +94,8 @@ def _apply_flag(spec: dict, body: dict) -> None:
         if not body["requires_instance"]:
             raise ToolError("a dynamic flag requires an instance")
         body["flag_mode"] = "dynamic"
-        body["flag_template"] = FLAG_TEMPLATE
+        prefix = flag.get("format")
+        body["flag_template"] = template(prefix if isinstance(prefix, str) and prefix in PREFIXES else None)
         return
     raise ToolError(f"spec.flags[0].type {kind!r} is not static or dynamic")
 
@@ -237,7 +239,9 @@ def _protocol(*, port_protocol: str, health: str | None, connection: str) -> str
 
 def _require_registry(ref: str, source: str) -> str:
     if _tag(ref) == "local":
-        raise ToolError(f"refusing :local image tag in {source}; the orchestrator cannot pull it")
+        raise ToolError(
+            f"refusing :local image tag in {source}; run hg images push before publishing"
+        )
     if "/" not in ref and "@" not in ref:
         raise ToolError(
             f"{source} must be a registry reference such as "
@@ -316,6 +320,87 @@ def _rfc3339(value: str, field: str) -> datetime:
     return parsed
 
 
+## Helper -- Contest Merge ---------------------------------------------------------------
+def _merge_contest(body: dict, existing: object) -> dict:
+    """Keep server-owned contest fields the manifest does not represent."""
+    if not isinstance(existing, dict):
+        return body
+
+    merged = dict(body)
+    for key in _CONTEST_KEEP:
+        if key not in existing or existing[key] is None:
+            continue
+        merged[key] = existing[key]
+    return merged
+
+
+## Helper -- Challenge Push --------------------------------------------------------------
+def _wanted_hints(spec: dict) -> list[dict] | None:
+    """Manifest hints as platform rows. None means the manifest does not list any."""
+    hints = spec.get("hints")
+    if not isinstance(hints, list):
+        return None
+    if len(hints) > MAX_HINTS:
+        raise ToolError(f"the platform stores at most {MAX_HINTS} hints")
+
+    wanted: list[dict] = []
+    for index, item in enumerate(hints, start=1):
+        if not isinstance(item, dict):
+            raise ToolError(f"spec.hints[{index - 1}] must be a mapping")
+        content = item.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise ToolError(f"spec.hints[{index - 1}].content is required")
+        wanted.append({"position": index, "content": content.strip()})
+    return wanted
+
+
+def _keep_challenge(body: dict, existing: dict) -> None:
+    """Keep review adjustments and fields this push is not replacing."""
+    factor = existing.get("review_factor")
+    if isinstance(factor, (int, float)) and not isinstance(factor, bool) and factor != 0:
+        body["review_factor"] = factor
+    if existing.get("is_legacy") is True:
+        body["is_legacy"] = True
+    if "tags" not in body:
+        tags = existing.get("tags")
+        if isinstance(tags, list) and tags:
+            body["tags"] = [item for item in tags if isinstance(item, str)]
+    if "writeup" not in body:
+        writeup = existing.get("writeup")
+        if isinstance(writeup, str) and writeup:
+            body["writeup"] = writeup
+
+
+def _sync_hints(client: Client, slug: str, wanted: list[dict] | None, existing: dict | None) -> None:
+    """Replace stored hints so they match the manifest. This resets unlocks."""
+    if wanted is None:
+        return
+    encoded = quote(slug, safe="")
+    stored = existing.get("hints") if isinstance(existing, dict) else None
+    if isinstance(stored, list):
+        for hint in stored:
+            hint_id = hint.get("id") if isinstance(hint, dict) else None
+            if isinstance(hint_id, str) and hint_id:
+                client.request(
+                    "DELETE",
+                    f"/api/v1/admin/challenges/{encoded}/hints/{quote(hint_id, safe='')}",
+                )
+    for item in wanted:
+        client.request(
+            "POST",
+            f"/api/v1/admin/challenges/{encoded}/hints",
+            json_body=item,
+        )
+
+
+## Helper -- Handout --------------------------------------------------------------------
+def _has_handout(root: Path) -> bool:
+    manifest = load_manifest(root)
+    spec = manifest.get("spec")
+    files = spec.get("files") if isinstance(spec, dict) else None
+    return isinstance(files, list) and len(files) > 0
+
+
 ## Main Functions ---------------------------------------------------------------------------------
 def create_contest(
     client:         Client,
@@ -361,17 +446,6 @@ def publish_contest(client: Client, slug: str) -> dict:
         raise ToolError("contest publish response was empty")
     return data
 
-def _merge_contest(body: dict, existing: object) -> dict:
-    """Keep server-owned contest fields the manifest does not represent."""
-    if not isinstance(existing, dict):
-        return body
-    merged = dict(body)
-    for key in _CONTEST_KEEP:
-        if key not in existing or existing[key] is None:
-            continue
-        merged[key] = existing[key]
-    return merged
-
 
 def upsert_contest(client: Client, body: dict) -> tuple[str, dict]:
     """
@@ -403,6 +477,7 @@ def upsert_contest(client: Client, body: dict) -> tuple[str, dict]:
     if not isinstance(data, dict):
         raise ToolError("contest update response was empty")
     return "updated", data
+
 
 def link_challenge(
     client:         Client,
@@ -470,6 +545,7 @@ def add_challenge(
         sort_order = sort_order,
     )
 
+
 def add_manifest_challenges(
     client:         Client,
     contest:        str,
@@ -504,6 +580,22 @@ def add_manifest_challenges(
         linked.append(item)
     return linked
 
+
+def require_published_images(root: Path) -> None:
+    """Refuse a deploy whose instance challenges have not been pushed."""
+    from hg.contest import discover_challenges
+
+    for entry in discover_challenges(root):
+        manifest = load_manifest(entry.root)
+        spec = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
+        if spec.get("runtime") not in ("container", "scenario"):
+            continue
+        try:
+            _entry_instance(entry.root, spec, None)
+        except ToolError as exc:
+            raise ToolError(f"{entry.path}: {exc}") from exc
+
+
 def deploy_contest(client: Client, root: Path) -> dict:
     """
     Create or update the contest, push each challenge and its handout, link
@@ -514,6 +606,7 @@ def deploy_contest(client: Client, root: Path) -> dict:
     manifest = load_contest(root)
     if not isinstance(manifest.get("metadata"), dict):
         raise ToolError("contest.yaml needs metadata")
+    require_published_images(root)
 
     result: dict = {"contest": manifest["metadata"]["id"], "action": None, "linked": [], "published": False}
     body = contest_body(manifest)
@@ -583,64 +676,6 @@ def challenge_body(
     return body
 
 
-def _wanted_hints(spec: dict) -> list[dict] | None:
-    """Manifest hints as platform rows. None means the manifest does not list any."""
-    hints = spec.get("hints")
-    if not isinstance(hints, list):
-        return None
-    if len(hints) > MAX_HINTS:
-        raise ToolError(f"the platform stores at most {MAX_HINTS} hints")
-
-    wanted: list[dict] = []
-    for index, item in enumerate(hints, start=1):
-        if not isinstance(item, dict):
-            raise ToolError(f"spec.hints[{index - 1}] must be a mapping")
-        content = item.get("content")
-        if not isinstance(content, str) or not content.strip():
-            raise ToolError(f"spec.hints[{index - 1}].content is required")
-        wanted.append({"position": index, "content": content.strip()})
-    return wanted
-
-
-def _keep_challenge(body: dict, existing: dict) -> None:
-    """Keep review adjustments and fields this push is not replacing."""
-    factor = existing.get("review_factor")
-    if isinstance(factor, (int, float)) and not isinstance(factor, bool) and factor != 0:
-        body["review_factor"] = factor
-    if existing.get("is_legacy") is True:
-        body["is_legacy"] = True
-    if "tags" not in body:
-        tags = existing.get("tags")
-        if isinstance(tags, list) and tags:
-            body["tags"] = [item for item in tags if isinstance(item, str)]
-    if "writeup" not in body:
-        writeup = existing.get("writeup")
-        if isinstance(writeup, str) and writeup:
-            body["writeup"] = writeup
-
-
-def _sync_hints(client: Client, slug: str, wanted: list[dict] | None, existing: dict | None) -> None:
-    """Replace stored hints so they match the manifest. This resets unlocks."""
-    if wanted is None:
-        return
-    encoded = quote(slug, safe="")
-    stored = existing.get("hints") if isinstance(existing, dict) else None
-    if isinstance(stored, list):
-        for hint in stored:
-            hint_id = hint.get("id") if isinstance(hint, dict) else None
-            if isinstance(hint_id, str) and hint_id:
-                client.request(
-                    "DELETE",
-                    f"/api/v1/admin/challenges/{encoded}/hints/{quote(hint_id, safe='')}",
-                )
-    for item in wanted:
-        client.request(
-            "POST",
-            f"/api/v1/admin/challenges/{encoded}/hints",
-            json_body=item,
-        )
-
-
 def push_challenge(
     client:         Client,
     root:           Path,
@@ -671,13 +706,6 @@ def push_challenge(
         raise ToolError("challenge update response was empty")
     _sync_hints(client, body["slug"], wanted, existing if isinstance(existing, dict) else None)
     return "updated", data
-
-
-def _has_handout(root: Path) -> bool:
-    manifest = load_manifest(root)
-    spec = manifest.get("spec")
-    files = spec.get("files") if isinstance(spec, dict) else None
-    return isinstance(files, list) and len(files) > 0
 
 
 def upload_handout(
@@ -757,23 +785,23 @@ def registry_image(
         return _require_registry(override.strip(), "--image")
     if isinstance(registry, str) and registry.strip():
         if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
-            raise ToolError("image.digest must be sha256:<64 hex>")
+            raise ToolError("image.digest must be sha256:<64 hex>; run hg images push before publishing")
         if _tag(registry) == "local":
-            raise ToolError("refusing :local image tag; pass --image with a registry reference")
+            raise ToolError("refusing :local image tag; run hg images push before publishing")
         return _require_registry(f"{registry.strip()}@{digest}", "image.registry")
     if isinstance(name, str) and _tag(name) == "local":
-        raise ToolError("refusing :local image tag; pass --image with a registry reference")
+        raise ToolError("refusing :local image tag; run hg images push before publishing")
     if isinstance(name, str) and isinstance(digest, str) and digest:
         if not _DIGEST.fullmatch(digest):
             raise ToolError("image.digest must be sha256:<64 hex>")
         if _tag(name) == "local":
-            raise ToolError("refusing :local image tag; pass --image with a registry reference")
+            raise ToolError("refusing :local image tag; run hg images push before publishing")
         return f"{_name_without_tag(name)}@{digest}"
     if isinstance(name, str) and _DIGEST_REF.fullmatch(name):
         if _tag(name) == "local":
-            raise ToolError("refusing :local image tag; pass --image with a registry reference")
+            raise ToolError("refusing :local image tag; run hg images push before publishing")
         return name
     raise ToolError(
-        "pass --image with a registry reference, or set image.registry and image.digest on the player entry"
+        "run hg images push before publishing, or pass --image with a registry reference"
     )
 

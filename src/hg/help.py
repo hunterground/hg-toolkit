@@ -24,6 +24,7 @@ _SECTION_ORDER = (
     "Contests",
     "Shell",
     "Author",
+    "Convert",
     "Run",
     "Publish",
     "Platform",

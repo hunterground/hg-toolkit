@@ -11,6 +11,7 @@ from jsonschema.exceptions  import ValidationError
 from hg.catalog             import MEMBER_RE, base_for_image, challenge_image_name
 from hg.compose             import DIGEST_IMAGE, http_host, load_compose, parse_services
 from hg.errors              import ToolError
+from hg.flags               import ACCEPTED_RE, PREFIXES
 from hg.scaffold            import SOLVE_SH, STATIC_SOLVE_SH, WRITEUP
 import json
 import re
@@ -26,7 +27,7 @@ _INSTRUCTION  = re.compile(r"^([A-Za-z]+)\s*(.*)$")
 _MODE         = re.compile(r"^0[0-7]{3}$")
 _OWNER        = re.compile(r"^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$")
 _TOKEN        = re.compile(r"\{([^{}]+)\}")
-_FLAG_LITERAL = re.compile(r"(?:hg|flag)\{[^}\n]+\}")
+_FLAG_LITERAL = ACCEPTED_RE
 _CONNECTION_TOKENS = frozenset({"url", "host", "port", "user"})
 
 # range/debian uid.table pins these: sshd 101, _chrony 103, dnsmasq 104,
@@ -169,7 +170,6 @@ def parse_dockerfile(text: str) -> DockerfileInfo:
     return info
 
 
-## Main Functions --------------------------------------------------------------
 def challenge_root(path: Path | None) -> Path:
     """Resolve the challenge root directory."""
     start = (path or Path.cwd()).resolve()
@@ -195,9 +195,9 @@ def load_manifest(root: Path) -> dict:
 
 def topological_members(members: list[dict]) -> list[dict]:
     by_name = {member["name"]: member for member in members if isinstance(member.get("name"), str)}
-    order: list[dict] = []
-    temporary: set[str] = set()
-    permanent: set[str] = set()
+    order:     list[dict] = []
+    temporary: set[str]   = set()
+    permanent: set[str]   = set()
 
     def visit(name: str) -> None:
         if name in permanent:
@@ -227,7 +227,7 @@ def _check_depends(members: list[dict], errors: list[str]) -> None:
     names = {member.get("name") for member in members}
     for member in members:
         name = member.get("name")
-        deps = member.get("dependsOn") or []
+        deps = member.get("dependsOn", [])
         if not isinstance(deps, list):
             continue
 
@@ -332,6 +332,7 @@ def _check_built_member(
     if context_raw != expected:
         errors.append(f"build context {context_raw!r} must be {expected} and must not be private/")
         return
+
     context = (root / context_path).resolve()
     if not _is_inside(context, root):
         errors.append(f"build context {context_raw!r} must stay inside the challenge root")
@@ -406,6 +407,19 @@ def _check_ports(member: dict, errors: list[str]) -> None:
             errors.append(f"{member.get('name')} port {name!r} is duplicated")
         if isinstance(name, str):
             names.add(name)
+
+
+def _check_init(root: Path, member: dict, errors: list[str]) -> None:
+    for item in member.get("init") or []:
+        if not isinstance(item, dict):
+            errors.append(f"{member.get('name')} init entry must be an object")
+            continue
+        source = item.get("source")
+        path = item.get("path")
+        if not isinstance(source, str) or not (root / source).is_file():
+            errors.append(f"{member.get('name')} init source {source!r} is missing")
+        if not isinstance(path, str) or not path.startswith("/"):
+            errors.append(f"{member.get('name')} init path must be absolute")
 
 
 def _check_health(member: dict, runtime: str, errors: list[str]) -> None:
@@ -519,6 +533,22 @@ def _check_networks(spec: dict, members: list[dict], errors: list[str]) -> None:
         errors.append(f"networks must list every member (missing {missing})")
 
 
+def _check_flag_format(flag: dict, index: int, errors: list[str]) -> None:
+    if "format" not in flag:
+        return
+    if flag.get("format") not in PREFIXES:
+        errors.append(f"spec.flags[{index}].format must be flag, hg, or ctf")
+
+
+def _format_matches(flag: dict, content: str) -> bool:
+    fmt = flag.get("format")
+    if fmt is None:
+        return True
+    if not isinstance(fmt, str):
+        return False
+    return content.lower().startswith(fmt + "{")
+
+
 def _check_flags(spec: dict, names: set[str], runtime: str, errors: list[str]) -> None:
     """
     An instance (container or scenario) accept only dynamic flags.
@@ -549,11 +579,16 @@ def _check_flags(spec: dict, names: set[str], runtime: str, errors: list[str]) -
             content = flag.get("content")
             if not isinstance(content, str) or not content:
                 errors.append(f"spec.flags[{index}].content is required")
+            elif kind == "static" and ACCEPTED_RE.fullmatch(content) is None:
+                errors.append(f"spec.flags[{index}].content must be flag{{}}, hg{{}}, or ctf{{}}")
+            elif kind == "static" and not _format_matches(flag, content):
+                errors.append(f"spec.flags[{index}].format does not match content")
             if kind == "regex" and isinstance(content, str):
                 try:
                     re.compile(content)
                 except re.error:
                     errors.append(f"spec.flags[{index}].content is not a regex")
+            _check_flag_format(flag, index, errors)
             continue
 
         # runtime is container or scenario
@@ -565,6 +600,7 @@ def _check_flags(spec: dict, names: set[str], runtime: str, errors: list[str]) -
             continue
         if "content" in flag:
             errors.append(f"spec.flags[{index}] must not set content")
+        _check_flag_format(flag, index, errors)
 
         path  = flag.get("path")
         owner = flag.get("owner")
@@ -736,6 +772,7 @@ def _lint_image_members(
         else:
             errors.append(f"{member.get('name')} needs a build or an image digest")
         _check_ports(member, errors)
+        _check_init(root, member, errors)
         _check_health(member, runtime, errors)
         _check_env(member, names, errors)
         _check_resources(member, errors)

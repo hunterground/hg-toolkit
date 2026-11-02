@@ -88,7 +88,8 @@
         "owner": { "type": "string" },
         "mode": { "type": "string" },
         "service": { "type": "string" },
-        "content": { "type": "string" }
+        "content": { "type": "string" },
+        "format": { "enum": ["flag", "hg", "ctf"] }
       }
     },
     "scripts": {
@@ -136,7 +137,20 @@
         "dependsOn": {
           "type": "array",
           "items": { "$ref": "#/$defs/slug" }
+        },
+        "init": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/initFile" }
         }
+      }
+    },
+    "initFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "path"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "pattern": "^/[^\\s]+$" }
       }
     },
     "build": {

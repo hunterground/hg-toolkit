@@ -41,14 +41,14 @@ def _answers(tokens, current):
 def test_every_command_is_offered():
     assert _answers(["hg"], "contest") == ["contest"]
     assert _answers(["hg", "challenge"], "") == [
-        "scaffold", "lint", "digest", "build", "run", "status", "verify", "solve", "stop", "clean", "push", "material",
+        "scaffold", "lint", "digest", "build", "run", "status", "verify", "solve", "stop", "clean", "push", "material", "convert",
     ]
 
 def test_a_group_offers_its_subcommands_and_nothing_else():
     assert _answers(["hg", "bases"], "") == ["list", "pull", "remove", "clean"]
     assert _answers(["hg", "images"], "") == ["list", "push"]
     assert _answers(["hg", "contest"], "") == [
-        "create", "add-challenge", "publish", "scaffold", "lint", "digest", "challenges", "deploy",
+        "create", "add-challenge", "publish", "scaffold", "lint", "digest", "challenges", "deploy", "convert",
     ]
 
 def test_challenges_is_a_preview_with_no_subcommand():

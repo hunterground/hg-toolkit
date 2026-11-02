@@ -10,6 +10,22 @@ pip install -e .
 
 That puts `hg` on `PATH`.
 
+## Harness
+
+The harness is how an agent uses this toolkit. The skills in `skills/` choose the command, the order, and when to stop. A person runs `hg` directly. Install the skills for Cursor, or for every supported agent:
+
+```sh
+python scripts/install-skills.py
+python scripts/install-skills.py --tool all
+```
+
+`--tool` accepts `cursor`, `claude`, `codex`, `agents`, or `all`. `--scope user` installs into the home directory. The canonical files stay in `skills/`.
+
+- A new challenge follows `hg-challenge`, then [docs/examples/challenge.md](docs/examples/challenge.md). A static handout is [docs/examples/static-challenge.md](docs/examples/static-challenge.md).
+- A new contest, or a lint and deploy after the challenges exist, follows `hg-contest`, then [docs/examples/contest.md](docs/examples/contest.md).
+- One existing challenge directory, git URL, or archive follows `hg-convert`, then [docs/examples/convert.md](docs/examples/convert.md).
+- A directory, archive, or repository of challenges for a contest follows `hg-contest-convert`. Resume each review with `hg-convert`, then lint and deploy with `hg-contest`.
+
 ## Author a challenge
 
 A challenge is one `challenge.yaml` plus its build context. Scaffold writes the tree outside this repository. The destination must be missing or empty.
@@ -33,7 +49,7 @@ hg challenge solve
 hg challenge stop
 ```
 
-`lint` checks the tree against the schema. Unknown keys fail. `build` tags `challenges/<category>/<id>:local` (for example `challenges/web/web-xss-01:local`) and pulls a missing base from Docker Hub under the `hunterground` org. `run` binds published ports on `127.0.0.1`, generates each dynamic flag as `hg{` plus 32 hex characters, and prints the player connection. `status` reports whether each container is running, the published port, and the connection recorded by `run`. It exits non-zero when the graph is not fully up. A static challenge reports `static`. `solve` runs `scripts.test` against that graph. `stop` removes the containers and keeps the image. `clean` removes the `:local` tag as well.
+`lint` checks the tree against the schema. Unknown keys fail. `build` tags `challenges/<category>/<id>:local` (for example `challenges/web/web-xss-01:local`) and pulls a missing base from Docker Hub under the `hunterground` org. `run` binds published ports on `127.0.0.1`, generates each dynamic flag as `flag{` plus 32 hex characters, and prints the player connection. `status` reports whether each container is running, the published port, and the connection recorded by `run`. It exits non-zero when the graph is not fully up. A static challenge reports `static`. `solve` runs `scripts.test` against that graph. `stop` removes the containers and keeps the image. `clean` removes the `:local` tag as well.
 
 `verify` is the check CI runs: strict lint, build, run, solver, then cleanup.
 
@@ -131,6 +147,32 @@ curl -fsS "$CHALLENGE_CONNECTION"
 
 Read the flag from the service the way a player would. Use `CHALLENGE_FLAG_FLAG` only when the solver needs the generated value. `hg challenge solve --script private/probe.sh` runs another script. `run` once, then `solve` as often as you need.
 
+## Convert a challenge
+
+`hg challenge convert` turns one directory, git URL, or archive into a HunterGround tree. `hg contest convert` turns a repository of challenges into a contest. Both print one JSON object. [docs/examples/convert.md](docs/examples/convert.md) walks one challenge from the source through a decision file to `hg challenge verify`, and a repository through to `hg contest deploy`.
+
+The workspace holds the snapshot and the plan. The challenge you author is `<dest>/<id>/` when `--dest` names a contest that already has `contest.yaml`. They are different directories. A challenge workspace is `~/.local/state/hg/convert/<id>/`, or `$XDG_STATE_HOME/hg/convert/<id>/`, unless `HG_STATE_HOME` is set. A contest workspace is `<state>/contests/<id>/`. `--beside` stores a new workspace at `<parent>/.hg/convert/<id>/`, and a contest workspace at `<parent>/.hg/convert/contests/<id>/`.
+
+```sh
+hg challenge convert ./some-challenge --id web-login --contest picoctf-2024 --author "xathrya" \
+  --dest ../picoctf-2024
+```
+
+`--dest` copies the tree into that contest. Create the contest first with `hg contest scaffold` or `hg contest convert`. Exit 0 writes the tree. Exit 2 returns findings and writes nothing until you resume with a decision file. That resume does not copy the source again. Exit 1 stops.
+
+```sh
+hg challenge convert --id web-login --decision decision.json --dest ../picoctf-2024
+```
+
+`--auto` fills a missing solver with `stub`, keeps a truncated slug, and drops `USER` or `ENTRYPOINT`. A decision file still wins on any key it sets. A taken slug, several matching bases, an unchecked platform, a flag left in application source, an unpinned sidecar, a host mount, a missing base, an unsupported runtime, an Alpine package install, several challenge directories, or no candidate still exits 2. A stub solver is reported as `"solver": "stub"`. `verify` refuses that stub.
+
+```sh
+hg contest convert ./challenges --contest picoctf-2024 --author "xathrya" --auto \
+  --dest ../picoctf-2024 --starts-at 2026-04-01T00:00:00Z --ends-at 2026-04-03T00:00:00Z
+```
+
+A missing start or end exits 2 with `"scope": "contest"` and writes no contest. Resume with `--id` and a decision file. That does not clone the source again. The decision may include `challenges`, an object keyed by run id, using the same keys as a challenge decision. Exit 0 means every challenge is `ok` or `ready`. Exit 2 after the contest exists has `"scope": "challenges"`: at least one challenge needs review and none failed. Exit 1 means a challenge failed. Later challenges still run. A review item is left out of the contest. Resume that id with `hg challenge convert --id … --decision … --dest …`, then `hg contest lint` and `hg contest deploy`. The contest stays a draft until its `visibility` is `published`. An existing destination is kept when `metadata.id` matches the proposed contest.
+
 ## Author a contest
 
 A contest is one `contest.yaml` plus one directory per challenge. Every child directory that holds a `challenge.yaml` is included. `spec.challenges` is optional and only sets order, points, and a local visibility preview. [docs/examples/contest.md](docs/examples/contest.md) walks through an `open` contest that contains one challenge.
@@ -180,9 +222,9 @@ hg contest deploy --path ../spring-2026
 
 `hg images push` tags the `:local` image as `<dockerhub-user>/challenges-<category>-<id>:<version>`, pushes it with the current Docker login, and writes `image.registry` and `image.digest`. The Hub repository must be public. `hg challenge build` tags the host architecture, so publish that image only when the platform nodes run the same one.
 
-`hg challenge push` creates or updates the catalogue record. It does not upload the image again. It sends `image.registry@image.digest`, one flag, the port from `player.entry`, and `private/writeup.md` once that file is no longer the scaffold stub. A new challenge stays a draft unless you pass `--publish`. `deploy` creates or updates the contest, pushes each challenge, uploads handouts built into `dist/`, and publishes the contest when `visibility: published`. It reads the pin `hg images push` wrote.
+`hg challenge push` creates or updates the catalogue record. It does not upload the image again. It sends `image.registry@image.digest`, one flag, the port from `player.entry`, and `private/writeup.md` once that file is no longer the scaffold stub. A new challenge stays a draft unless you pass `--publish`. A local contest is published with `hg contest lint`, then `hg contest deploy`, after `hg images push`. `deploy` checks every instance pin before it creates or updates the contest, then pushes each challenge, uploads handouts built into `dist/`, and publishes the contest when `visibility: published`.
 
-A contest built from challenges already on the platform:
+A contest that already exists on the platform, with no local tree:
 
 ```sh
 hg contest create --type private-competition --slug acme-2026 --title "Acme 2026" \
@@ -201,12 +243,13 @@ hg contest publish acme-2026
 
 | Base | Listen |
 |------|--------|
-| `web-nginx`, `web-php-nginx`, `web-php-apache` | HTTP 80 |
+| `web-nginx`, `web-php-nginx`, `web-php-apache`, `web-openresty` | HTTP 80 |
 | `web-flask` | HTTP 5000 |
-| `web-fastapi`, `web-express` | HTTP 8000 |
+| `web-fastapi`, `web-express`, `web-django` | HTTP 8000 |
 | `web-sinatra` | HTTP 4567 |
-| `java`, `python`, `nodejs`, `ruby`, `php` | HTTP 8080 |
-| `python-socat`, `nodejs-socat` | TCP 5000, `nc {host} {port}` |
+| `web-rails` | HTTP 3000 |
+| `java`, `python`, `nodejs`, `ruby`, `php`, `web-uwsgi`, `web-tomcat` | HTTP 8080 |
+| `python-socat`, `nodejs-socat`, `python-gmpy2`, `python-numpy` | TCP 5000, `nc {host} {port}` |
 | `range/debian` | SSH 22 |
 
 `hg bases pull` with no name pulls every base and retags it to the bare name the templates use (`base/web-nginx:latest`). A name, or several names, pulls only those bases. A missing image is reported and the rest of the set is still pulled. The command exits non-zero after the set finishes when any image was missing.

@@ -1,0 +1,22 @@
+[package]
+name = "setup"
+version = "0.1.0"
+description = "CTF setup program"
+edition = "2021"
+rust-version = "1.84.0"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "setup"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+anchor-debug = []
+
+[dependencies]
+anchor-lang = "=0.31.1"

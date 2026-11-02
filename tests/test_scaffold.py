@@ -81,21 +81,84 @@ TEMPLATES = [
         "ctf:ctf",
     ),
     (
+        "web-django",
+        "web-django-01",
+        "services/web",
+        ["Dockerfile", "app/wsgi.py", "app/urls.py"],
+        "base/web-django:latest",
+        "web.http",
+        "ctf:ctf",
+    ),
+    (
+        "web-uwsgi",
+        "web-uwsgi-01",
+        "services/web",
+        ["Dockerfile", "app.py"],
+        "base/web-uwsgi:latest",
+        "web.http",
+        "ctf:ctf",
+    ),
+    (
+        "web-openresty",
+        "web-openresty-01",
+        "services/web",
+        ["Dockerfile", "html/index.html"],
+        "base/web-openresty:latest",
+        "web.http",
+        "ctf:ctf",
+    ),
+    (
+        "web-rails",
+        "web-rails-01",
+        "services/web",
+        ["Dockerfile", "config.ru"],
+        "base/web-rails:latest",
+        "web.http",
+        "ctf:ctf",
+    ),
+    (
+        "web-tomcat",
+        "web-tomcat-01",
+        "services/web",
+        ["Dockerfile", "webapps/ROOT/index.html"],
+        "base/web-tomcat:latest",
+        "web.http",
+        "ctf:ctf",
+    ),
+    (
         "python-socat",
         "python-socat-01",
-        "services/web",
+        "services/app",
         ["Dockerfile", "chall.py"],
         "base/python-socat:latest",
-        "web.tcp",
+        "app.tcp",
+        "ctf:ctf",
+    ),
+    (
+        "python-gmpy2",
+        "python-gmpy2-01",
+        "services/app",
+        ["Dockerfile", "chall.py"],
+        "base/python-gmpy2:latest",
+        "app.tcp",
+        "ctf:ctf",
+    ),
+    (
+        "python-numpy",
+        "python-numpy-01",
+        "services/app",
+        ["Dockerfile", "chall.py"],
+        "base/python-numpy:latest",
+        "app.tcp",
         "ctf:ctf",
     ),
     (
         "nodejs-socat",
         "nodejs-socat-01",
-        "services/web",
+        "services/app",
         ["Dockerfile", "chall.js"],
         "base/nodejs-socat:latest",
-        "web.tcp",
+        "app.tcp",
         "ctf:ctf",
     ),
     (
@@ -106,6 +169,87 @@ TEMPLATES = [
         "range/debian:latest",
         "box.ssh",
         "root:root",
+    ),
+    (
+        "web-spring",
+        "web-spring-01",
+        "services/web",
+        ["Dockerfile", "pom.xml", "src/main/java/challenge/Application.java"],
+        "base/web-spring:latest",
+        "web.http",
+        "ctf:ctf",
+    ),
+    (
+        "web-native",
+        "web-native-01",
+        "services/web",
+        ["Dockerfile", "server.c"],
+        "base/web-native:latest",
+        "web.http",
+        "ctf:ctf",
+    ),
+    (
+        "pwn-socat",
+        "pwn-socat-01",
+        "services/app",
+        ["Dockerfile", "chall.c"],
+        "base/pwn-socat:latest",
+        "app.tcp",
+        "ctf:ctf",
+    ),
+    (
+        "pwn-xinetd",
+        "pwn-xinetd-01",
+        "services/app",
+        ["Dockerfile", "chall.c"],
+        "base/pwn-xinetd:latest",
+        "app.tcp",
+        "ctf:ctf",
+    ),
+    (
+        "pwn-qemu",
+        "pwn-qemu-01",
+        "services/app",
+        ["Dockerfile", "chall.c"],
+        "base/pwn-qemu:latest",
+        "app.tcp",
+        "ctf:ctf",
+    ),
+    (
+        "pwn-qemu-system",
+        "pwn-qemu-system-01",
+        "services/app",
+        ["Dockerfile"],
+        "base/pwn-qemu-system:latest",
+        "app.tcp",
+        "ctf:ctf",
+    ),
+    (
+        "eth",
+        "eth-01",
+        "services/chain",
+        ["Dockerfile", "foundry.toml", "src/Setup.sol"],
+        "base/eth:latest",
+        "chain.http",
+        "ctf:ctf",
+    ),
+    (
+        "cairo",
+        "cairo-01",
+        "services/chain",
+        ["Dockerfile", "Scarb.toml", "src/setup.cairo"],
+        "base/cairo:latest",
+        "chain.http",
+        "ctf:ctf",
+    ),
+    (
+        "solana",
+        "solana-01",
+        "services/chain",
+        ["Dockerfile", "Anchor.toml", "Cargo.lock", ".cargo/config.toml", "programs/setup/src/lib.rs", "keys/setup-keypair.json"],
+        "base/solana:latest",
+        "chain.http",
+        "ctf:ctf",
     ),
 ]
 
@@ -130,7 +274,7 @@ def test_scaffold_writes_a_tree_that_lints(tmp_path, base, challenge_id, context
 
     dockerfile = (dest / context / "Dockerfile").read_text(encoding="utf-8")
     parsed = parse_dockerfile(dockerfile)
-    assert parsed.from_images == [image]
+    assert parsed.from_images[-1] == image
     assert "ENTRYPOINT" not in parsed.instructions
     assert "USER" not in parsed.instructions
 
@@ -222,9 +366,9 @@ def test_scaffold_refuses_an_unknown_base(tmp_path):
 
 def test_scaffold_refuses_a_base_without_a_template(tmp_path):
     with pytest.raises(ToolError, match="no template in this cut"):
-        create_challenge("web-spring", "web-spring-01", tmp_path / "out")
+        create_challenge("xss-puppet", "xss-puppet-01", tmp_path / "out")
     with pytest.raises(ToolError, match="no template in this cut"):
-        create_challenge("base/pwn-qemu", "pwn-qemu-01", tmp_path / "out")
+        create_challenge("range/root", "range-root-01", tmp_path / "out")
 
 
 def test_scaffold_refuses_a_non_empty_dest(tmp_path):
@@ -257,7 +401,7 @@ def test_scaffold_static_omits_the_image_tree(tmp_path, monkeypatch):
         assert manifest["spec"]["runtime"] == "static"
         assert "spawn" not in manifest["spec"]
         assert manifest["spec"]["flags"] == [
-            {"id": "flag", "type": "static", "content": "hg{replace-me}"},
+            {"id": "flag", "type": "static", "content": "flag{replace-me}"},
         ]
         assert manifest["spec"]["files"] == [{"name": "handout.txt", "source": "build"}]
         solve = (dest / "private" / "solve.sh").read_text(encoding="utf-8")
@@ -266,7 +410,7 @@ def test_scaffold_static_omits_the_image_tree(tmp_path, monkeypatch):
         assert "CHALLENGE_CONNECTION" not in solve
         build = dest / "private" / "build.sh"
         assert stat.S_IMODE(build.stat().st_mode) & stat.S_IXUSR
-        assert "hg{replace-me}" in build.read_text(encoding="utf-8")
+        assert "flag{replace-me}" in build.read_text(encoding="utf-8")
         errors = lint_challenge(dest, strict=True)
         assert any("writeup.md" in error for error in errors)
         assert any("solve.sh" in error for error in errors)

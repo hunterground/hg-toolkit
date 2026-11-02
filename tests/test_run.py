@@ -136,7 +136,7 @@ def test_each_run_draws_a_new_flag(tmp_path):
     first = _flags_env(next(argv for argv in first_calls if argv[1] == "run"))
     second = _flags_env(next(argv for argv in second_calls if argv[1] == "run"))
     assert first["flags"][0]["content"] != second["flags"][0]["content"]
-    assert re.fullmatch(r"hg\{[0-9a-f]{32}\}", first["flags"][0]["content"])
+    assert re.fullmatch(r"flag\{[0-9a-f]{32}\}", first["flags"][0]["content"])
     assert first["flags"][0]["path"] == "/app/flag.txt"
     assert first["flags"][0]["owner"] == "nginx:nginx"
     assert first["flags"][0]["mode"] == "0400"
@@ -145,7 +145,9 @@ def test_each_run_draws_a_new_flag(tmp_path):
 def test_random_flag_content_shape():
     values = {random_flag_content() for _ in range(20)}
     assert len(values) == 20
-    assert all(re.fullmatch(r"hg\{[0-9a-f]{32}\}", value) for value in values)
+    assert all(re.fullmatch(r"flag\{[0-9a-f]{32}\}", value) for value in values)
+    shaped = random_flag_content({"format": "ctf"})
+    assert re.fullmatch(r"ctf\{[0-9a-f]{32}\}", shaped)
 
 
 def test_flags_follow_the_manifest_and_stay_on_their_service(tmp_path):

@@ -39,7 +39,14 @@ hg = "hg.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-hg = ["py.typed", "schema/*.json", "schema/*.yaml", "templates/**/*"]
+hg = [
+    "py.typed",
+    "schema/*.json",
+    "schema/*.yaml",
+    "templates/**/*",
+    "templates/**/.*",
+    "templates/**/.*/**",
+]
 
 [tool.setuptools.dynamic]
 version = {attr = "hg.__version__"}

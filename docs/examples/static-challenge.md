@@ -25,7 +25,7 @@ forensic-note-01/
   private/writeup.md
 ```
 
-`challenge.yaml` starts with `runtime: static` and flag content `hg{replace-me}`. `private/build.sh` writes `dist/handout.txt`, which stays out of git. There is no Dockerfile and no digest.
+`challenge.yaml` starts with `runtime: static` and flag content `flag{replace-me}`. `private/build.sh` writes `dist/handout.txt`, which stays out of git. There is no Dockerfile and no digest.
 
 Replace the description, the flag, the handout, the solver, and the writeup. The finished tree:
 
@@ -63,7 +63,7 @@ spec:
   flags:
     - id: flag
       type: static
-      content: hg{static-note}
+      content: flag{static-note}
   scripts:
     test: private/solve.sh
     build: private/build.sh
@@ -82,7 +82,7 @@ spec:
 #!/bin/sh
 set -eu
 mkdir -p dist
-printf '%s\n' 'The locker code is hg{static-note}.' > dist/handout.txt
+printf '%s\n' 'The locker code is flag{static-note}.' > dist/handout.txt
 ```
 
 ### Solver
@@ -92,7 +92,7 @@ printf '%s\n' 'The locker code is hg{static-note}.' > dist/handout.txt
 ```sh
 #!/bin/sh
 set -eu
-grep -o 'hg{[^}]*}' dist/handout.txt
+grep -o 'flag{[^}]*}' dist/handout.txt
 ```
 
 ### Writeup
@@ -102,7 +102,7 @@ grep -o 'hg{[^}]*}' dist/handout.txt
 ```markdown
 # Writeup
 
-The handout is `handout.txt`. The locker code is the `hg{...}` string in that file.
+The handout is `handout.txt`. The locker code is the `flag{...}` string in that file.
 ```
 
 ### Gitignore
@@ -140,7 +140,7 @@ Runs `private/build.sh` and exits 0. `dist/handout.txt` is the handout. The comm
 sh private/solve.sh
 ```
 
-Prints `hg{static-note}`.
+Prints `flag{static-note}`.
 
 ```sh
 hg challenge verify
@@ -159,6 +159,6 @@ hg login --email staff@example.com
 hg challenge push
 ```
 
-`push` creates or updates the catalogue record and uploads `dist/handout.txt`. The record has `requires_instance: false` and `flag_mode: static`. The flag sent is `hg{static-note}`. A new challenge stays a draft. `--publish` sets the status to published. Pass no `--image`.
+`push` creates or updates the catalogue record and uploads `dist/handout.txt`. The record has `requires_instance: false` and `flag_mode: static`. The flag sent is `flag{static-note}`. A new challenge stays a draft. `--publish` sets the status to published. Pass no `--image`.
 
 `hg challenge material` uploads the handout again after the record exists.

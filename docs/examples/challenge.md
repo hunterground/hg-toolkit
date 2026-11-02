@@ -196,7 +196,7 @@ Prints `built challenges/web/web-note-01:local`. A missing base is pulled from D
 hg challenge run
 ```
 
-Binds the published port on `127.0.0.1`, writes a flag shaped `hg{` plus 32 hex characters, and prints one row each for:
+Binds the published port on `127.0.0.1`, writes a flag shaped `flag{` plus 32 hex characters, and prints one row each for:
 
 - `connection`, the player URL `http://127.0.0.1:<port>`
 - `flag`, the flag id `flag` and the generated value

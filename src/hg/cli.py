@@ -51,7 +51,8 @@ from hg.contest         import (
     lint_contest,
 )
 from hg.digest          import digest_challenge
-from hg.errors          import ToolError
+from hg.convert.cli     import add_commands, add_contest_text_flags, print_payload
+from hg.errors          import CommandExit, ToolError
 from hg.help            import error_body, humanize, render, terminal_width
 from hg.images          import list_images, push_images
 from hg.lint            import challenge_root, lint_challenge
@@ -775,17 +776,8 @@ def build_parser() -> _HelpParser:
         )),
         section = "Author",
     )
-    contest_scaffold.add_argument("--id",    required=True, help="Contest id, stored as metadata.id")
-    contest_scaffold.add_argument("--title", help="Contest title. Defaults to the id")
-    _flag(contest_scaffold, "--type",
-        dest      = "contest_type",
-        required  = True,
-        completer = tuple(contest_types()),
-        help      = _CONTEST_TYPES,
-    )
-    contest_scaffold.add_argument("--starts-at",   required=True, help="Start time, RFC 3339 (2026-04-01T00:00:00Z)")
-    contest_scaffold.add_argument("--ends-at",     required=True, help="End time, RFC 3339")
-    contest_scaffold.add_argument("--description", default="",    help="Contest description")
+    contest_scaffold.add_argument("--id", required=True, help="Contest id, stored as metadata.id")
+    add_contest_text_flags(contest_scaffold, type_required=True, when_required=True, flag=_flag)
     contest_scaffold.add_argument("--rules",       default="",    help="Contest rules")
     _flag(contest_scaffold, "--participation",
         completer = PARTICIPATIONS,
@@ -1156,6 +1148,8 @@ def build_parser() -> _HelpParser:
     _flag(material, "--file", completer=files, help="File to upload. Defaults to spec.files from dist/")
     material.set_defaults(func=_cmd_material)
 
+    add_commands(challenge_sub, contest_sub, _flag)
+
     ## hg completion
     completion = sub.add_parser(
         "completion",
@@ -1185,6 +1179,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     try:
         args.func(args)
+    except CommandExit as exc:
+        print_payload(exc.payload)
+        sys.exit(exc.code)
     except ToolError as exc:
         style.fail(exc)
         sys.exit(1)

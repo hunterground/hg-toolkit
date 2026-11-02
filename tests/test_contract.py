@@ -105,7 +105,7 @@ def test_url_template_requires_an_http_port(tmp_path):
     assert any("{url}" in error for error in errors)
 
 
-def test_build_uses_from_digest(tmp_path):
+def test_build_keeps_the_catalog_tag(tmp_path):
     root = create_challenge("web-nginx", "web-xss-01", tmp_path / "web-xss-01")
     manifest = _manifest(root)
     manifest["spec"]["services"][0]["build"]["fromDigest"] = DIGEST
@@ -113,7 +113,8 @@ def test_build_uses_from_digest(tmp_path):
     calls = []
     build_challenge(root, _runner(calls))
     builds = [argv for argv in calls if "buildx" in argv]
-    assert f"BASE_WEB_NGINX_IMAGE=hunterground/base-web-nginx@{DIGEST}" in builds[0]
+    assert "BASE_WEB_NGINX_IMAGE=base/web-nginx:latest" in builds[0]
+    assert not any("hunterground/" in arg for arg in builds[0])
 
 
 def test_sidecar_is_inspected_and_not_built(tmp_path):

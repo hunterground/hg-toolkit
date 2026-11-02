@@ -71,6 +71,42 @@ def test_lint_rejects_flag_content(tmp_path):
     assert any("content" in error for error in errors)
 
 
+def test_lint_static_content_uses_an_accepted_wrapper(tmp_path):
+    root = create_challenge(
+        challenge_id = "forensic-note-01",
+        dest         = tmp_path / "forensic-note-01",
+        category     = "forensic",
+    )
+    manifest = _manifest(root)
+    for content in ("flag{secret}", "hg{secret}", "ctf{secret}"):
+        manifest["spec"]["flags"] = [{"id": "flag", "type": "static", "content": content}]
+        _write_manifest(root, manifest)
+        errors = lint_challenge(root)
+        assert not any("content must be" in error for error in errors), content
+
+    manifest["spec"]["flags"] = [{"id": "flag", "type": "static", "content": "custom{secret}"}]
+    _write_manifest(root, manifest)
+    assert any("content must be" in error for error in lint_challenge(root))
+
+    manifest["spec"]["flags"] = [{"id": "flag", "type": "regex", "content": r"secret-\d+"}]
+    _write_manifest(root, manifest)
+    errors = lint_challenge(root)
+    assert not any("content must be" in error for error in errors)
+    assert not any("is not a regex" in error for error in errors)
+
+    manifest["spec"]["flags"] = [{"id": "flag", "type": "static", "content": "flag{secret}", "format": "ctf"}]
+    _write_manifest(root, manifest)
+    assert any("format does not match" in error for error in lint_challenge(root))
+
+
+def test_lint_rejects_a_ctf_literal_in_the_tree(tmp_path):
+    root = _scaffold(tmp_path)
+    page = root / "services" / "web" / "html" / "index.html"
+    page.write_text(page.read_text(encoding="utf-8") + "\nctf{hidden}\n", encoding="utf-8")
+    errors = lint_challenge(root)
+    assert any("flag literal" in error for error in errors)
+
+
 def test_lint_rejects_a_static_flag_on_an_instance(tmp_path):
     root = _scaffold(tmp_path)
     manifest = _manifest(root)

@@ -16,6 +16,7 @@ from hg.catalog             import (
     require_template,
 )
 from hg.errors              import ToolError
+from hg.flags               import DEFAULT_CONTENT
 import re
 import shutil
 import subprocess
@@ -47,7 +48,7 @@ exit 1
 """
 
 # Placeholder the static manifest and the handout share until the author edits both.
-FLAG_CONTENT = "hg{replace-me}"
+FLAG_CONTENT = DEFAULT_CONTENT
 
 BUILD_SH = f"""#!/bin/sh
 set -eu

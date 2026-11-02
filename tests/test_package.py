@@ -51,10 +51,20 @@ def test_wheel_install_is_standalone(tmp_path):
     hg = venv / "bin" / "hg"
     challenge_dir = tmp_path / "smoke-01"
 
-    # hg bases exercises the catalog (no resources).
-    result = _run([str(hg), "bases"], tmp_path)
+    # hg bases list exercises the catalog (no resources).
+    result = _run([str(hg), "bases", "list"], tmp_path)
     assert result.returncode == 0, result.stderr
     assert "base/web-nginx" in result.stdout
+
+    result = _run([str(hg), "challenge", "convert", "--help"], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "convert" in result.stdout
+
+    result = _run([str(hg), "contest", "convert", "--help"], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "convert" in result.stdout
+
+    assert not (venv / "bin" / "hg-harness").exists()
 
     # hg challenge scaffold copies a template through importlib.resources.
     result = _run(

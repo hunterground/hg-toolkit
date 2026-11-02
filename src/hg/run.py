@@ -10,6 +10,7 @@ from dataclasses        import dataclass, field, replace
 from pathlib            import Path
 from hg.compose         import load_compose, parse_services
 from hg.errors          import ToolError
+from hg.flags           import wrap
 from hg.lint            import _relative_inside, require_lint, topological_members
 from hg.state           import clear_state
 import json
@@ -129,14 +130,20 @@ class RunResult:
 
 
 ## Helper Functions ----------------------------------------------------------------------
-def random_flag_content() -> str:
+def random_flag_content(flag: dict | None = None) -> str:
     """
-    A local canary. Thirty-two hex characters, wrapped as `hg{...}`.
+    A local canary. Thirty-two hex characters inside the flag wrapper.
 
-    The platform renders `hg{%random%}` from 16 random bytes, so a solver
+    The default wrapper is `flag{}`. `format` selects `hg{}` or `ctf{}`.
+    The platform renders the same prefix around `%random%`, so a solver
     that checks the length sees the same shape here and in production.
     """
-    return "hg{" + secrets.token_hex(16) + "}"
+    prefix = None
+    if isinstance(flag, dict):
+        raw = flag.get("format")
+        if isinstance(raw, str):
+            prefix = raw
+    return wrap(prefix, secrets.token_hex(16))
 
 
 def random_password(_user: dict) -> str:
@@ -758,7 +765,7 @@ def plan_run(
     host_port_for:  HostPortFor     | None = None,
     password_for:   PasswordFor     | None = None,
 ) -> RunPlan:
-    content_for = contents or (lambda _flag: random_flag_content())
+    content_for = contents     or random_flag_content
     passwords   = password_for or random_password
     if data["spec"].get("spawn") == "compose":
         if root is None:

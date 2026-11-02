@@ -13,6 +13,7 @@ from hg.credentials import SERVICE, CredentialStore, Secret
 from hg.errors      import ToolError
 from hg.remote      import (
     FLAG_TEMPLATE,
+    _apply_flag,
     add_challenge,
     challenge_body,
     create_contest,
@@ -365,6 +366,7 @@ def test_push_creates_then_updates(tmp_path):
     assert "status" not in body
     assert body["flag_mode"] == "dynamic"
     assert body["flag_template"] == FLAG_TEMPLATE
+    assert FLAG_TEMPLATE == "flag{%random%}"
     assert body["requires_instance"] is True
     assert body["container_port"] == 80
     assert body["protocol"] == "http"
