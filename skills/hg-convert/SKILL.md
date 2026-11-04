@@ -45,6 +45,8 @@ hg challenge convert --id <slug> --decision <file> --dest <path>
 
 Allowed decision keys are `author`, `base`, `candidate`, `category`, `description`, `entry`, `flag`, `install`, `packages`, `platform`, `player`, `sidecars`, `slug`, `solver`, and `title`. Keys left out of the file stay as the program proposed them. Never set `user`, `entrypoint`, or `from`. A base that is not in the catalog is rejected. Do not accept a flag that is still inside application source. `FROM php` older than 8 on a built member is a hard stop. A decision cannot override it.
 
+On `multiple-bases`, `choices` is the legal names and `descriptions` maps each name to its catalog sentence. Set `base` to one of `choices`. On `no-base`, run `hg bases search` with the stack from the snapshot. `hg bases describe` prints the whole catalog.
+
 `entry` names the file the base loads. One built member is `{"file": "chall.py", "to": "/app/app.py"}`. Several built members key that object by service name. `to` is `/app/app.py` for Flask and FastAPI, `/app/html/...` for PHP and nginx, and `/app/pwn` for one ELF on `base/pwn-socat`. The listen port stays the catalog port. An app that hardcodes another port is an edit of the copied app file, not a new `EXPOSE`.
 
 `install` is a list of `{kind, file}` or `{kind, packages}`. Kinds are `pip`, `npm`, `composer`, and `apt`. A graph keys that list by service name. `apk` is never kept.

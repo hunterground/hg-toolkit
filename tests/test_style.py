@@ -111,10 +111,12 @@ def test_cli_bases_list_is_plain_without_a_terminal(capsys):
 
 def test_cli_bases_list_shows_a_header(capsys):
     main(["bases", "list"])
-    lines = capsys.readouterr().out.splitlines()
+    out = capsys.readouterr().out
+    lines = out.splitlines()
     header = lines[0]
     assert header.split() == ["BASE", "STATUS", "LISTEN", "NOTE"]
     # Header and data share column starts, so the table reads as one grid.
     assert lines[1].startswith("base/")
+    assert "Static files served by nginx" in out
     for token in ("STATUS", "LISTEN", "NOTE"):
         assert lines[1][header.index(token)] != " ", token

@@ -97,6 +97,14 @@ def _finding(code: str, message: str, **extra) -> dict:
     return item
 
 
+def _base_choices(bases: list[Base]) -> dict:
+    """Legal base names, plus the description of each one."""
+    return {
+        "choices":       [base.name for base in bases],
+        "descriptions":  {base.name: base.description for base in bases},
+    }
+
+
 def _instruction_names(dockerfile: str) -> list[str]:
     names = []
     seen_from = False
@@ -256,7 +264,7 @@ def _graph_plan(directory, ingest, snapshot, context, candidate, candidates, sur
         if not bases:
             findings.append(_finding("no-base", f"no catalog base matches {service['upstream'] or service['name']}"))
         elif len(bases) > 1:
-            findings.append(_finding("multiple-bases", "more than one catalog base matches", choices=[base.name for base in bases], service=service["name"]))
+            findings.append(_finding("multiple-bases", "more than one catalog base matches", service=service["name"], **_base_choices(bases)))
 
         base = bases[0] if bases else None
         if base is not None and php_major(service["upstream"]) is not None and php_major(service["upstream"]) < 8:
@@ -444,7 +452,7 @@ def build_plan(
             _finding(
                 "multiple-bases",
                 "more than one catalog base matches",
-                choices = [base.name for base in bases],
+                **_base_choices(bases),
             )
         )
 

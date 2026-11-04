@@ -246,7 +246,9 @@ hg contest publish acme-2026
 
 ## Bases
 
-`hg bases list` prints every base. Scaffold accepts the ones that have a template:
+`hg bases list` prints every base. The last column is a sentence about what the image is for. `hg bases describe` prints the same catalog as JSON, or one base when given a name (`hg bases describe web-nginx`). `hg bases search nginx` ranks names and descriptions by a substring match and an edit distance, and prints the same records plus `score`.
+
+Scaffold accepts the ones that have a template:
 
 | Base | Listen |
 |------|--------|

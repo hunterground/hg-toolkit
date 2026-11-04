@@ -130,7 +130,9 @@ def test_two_bases_wait_for_a_choice(tmp_path: Path):
     directory = Path(ingest(str(source), "two-base", author="Ada", env=env)["path"])
     raised = _raise(lambda: build_plan(directory, platform_lookup=FREE, env=env))
     assert raised.code == 2
-    assert any(item["code"] == "multiple-bases" for item in raised.payload["findings"])
+    finding = next(item for item in raised.payload["findings"] if item["code"] == "multiple-bases")
+    assert finding["choices"] == ["base/web-flask", "base/web-express"]
+    assert "base/web-flask" in finding["descriptions"]
     accept(
         directory,
         {"author": "Ada", "base": "base/web-flask", "solver": "upstream"},

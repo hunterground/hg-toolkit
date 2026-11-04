@@ -13,14 +13,16 @@ Install once from the hg-toolkit repository:
 pip install -e .
 ```
 
-`build` and `run` need Docker. Pull the base, then scaffold outside this repository. The destination must be missing or empty.
+`build` and `run` need Docker. Choose a base, pull it, then scaffold outside this repository. The destination must be missing or empty.
 
 ```sh
+hg bases search <query>
+hg bases describe
 hg bases pull <base>
 hg challenge scaffold --base <base> --id <slug> --title "<title>" --author "<name>" --dest <path>
 ```
 
-`--base` accepts `web-flask` or `base/web-flask`. Omit `--base` for a static challenge and pass `--category`.
+`hg bases search` ranks names and descriptions. `hg bases describe` prints every base, or one base, as JSON. Pick from `description`. `--base` accepts `web-flask` or `base/web-flask`. Omit `--base` for a static challenge and pass `--category`.
 
 From the tree, while editing:
 

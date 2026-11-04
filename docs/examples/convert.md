@@ -82,6 +82,10 @@ A findings object looks like this:
     {
       "choices": ["base/web-flask", "base/web-fastapi"],
       "code": "multiple-bases",
+      "descriptions": {
+        "base/web-flask": "A Flask app loaded as /app/app.py on port 5000.",
+        "base/web-fastapi": "A FastAPI app loaded as /app/app.py on port 8000."
+      },
       "message": "several catalog bases match this challenge"
     }
   ],
@@ -89,6 +93,8 @@ A findings object looks like this:
   "status": "review"
 }
 ```
+
+On `multiple-bases`, set `base` to one of `choices`. Read `descriptions` to choose. On `no-base`, run `hg bases search` with the stack from the snapshot. `hg bases describe` prints the whole catalog.
 
 The decision file may set `author`, `base`, `candidate`, `category`, `description`, `entry`, `flag`, `install`, `packages`, `platform`, `player`, `sidecars`, `slug`, `solver`, and `title`. Keys left out stay as proposed. It cannot set `user`, `entrypoint`, or `from`. `entry.to` is the absolute path that base loads. `install` entries are `pip`, `npm`, `composer`, or `apt`. On a graph, `entry` and `install` are keyed by service name. `player` is required when more than one service publishes a port. `sidecars` must be `name@sha256:<64 hex>`.
 

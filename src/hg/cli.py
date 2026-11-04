@@ -15,10 +15,12 @@ from hg.build           import build_challenge
 from hg.catalog         import (
     CATEGORIES, 
     base_names, 
+    base_records,
     base_rows, 
     builder_names, 
     builder_rows, 
     scaffold_bases,
+    search_bases,
     templates,
 )
 from hg.clean           import clean_challenge
@@ -407,7 +409,6 @@ def _cmd_complete(argv: list[str]) -> None:
 
 ## -- Images Helper --------------------------------------------------------------------------------
 def _cmd_bases(_args: argparse.Namespace) -> None:
-
     style.table(
         [
             (
@@ -420,6 +421,15 @@ def _cmd_bases(_args: argparse.Namespace) -> None:
         ],
         header = ("BASE", "STATUS", "LISTEN", "NOTE"),
     )
+
+
+def _cmd_bases_describe(args: argparse.Namespace) -> None:
+    print_payload(base_records(args.name))
+
+
+def _cmd_bases_search(args: argparse.Namespace) -> None:
+    print_payload(search_bases(args.query))
+
 
 def _cmd_bases_pull(args: argparse.Namespace) -> None:
     result = pull_bases(args.name or None)
@@ -860,8 +870,8 @@ def build_parser() -> _HelpParser:
     ## hg bases
     bases = sub.add_parser(
         "bases",
-        help    = "List, pull, or remove base images",
-        summary = "List, pull, or remove the base images this toolkit knows.",
+        help    = "List, describe, search, pull, or remove base images",
+        summary = "List, describe, search, pull, or remove the base images this toolkit knows.",
         example = "hg bases pull",
         section = "Images",
     )
@@ -875,6 +885,27 @@ def build_parser() -> _HelpParser:
         example = "hg bases list",
     )
     bases_list.set_defaults(func=_cmd_bases)
+
+    ## hg bases describe
+    bases_describe = bases_sub.add_parser(
+        "describe",
+        help    = "Print a base, or every base, as JSON",
+        summary = "Print one base, or every base, as JSON.",
+        example = "hg bases describe web-nginx",
+    )
+    bases_describe.add_argument("name", nargs="?", completer=base_names(), action=Value,
+                                help="Base to describe. Defaults to every base")
+    bases_describe.set_defaults(func=_cmd_bases_describe)
+
+    ## hg bases search
+    bases_search = bases_sub.add_parser(
+        "search",
+        help    = "Rank bases by a query",
+        summary = "Rank bases by a query against the name and the description.",
+        example = "hg bases search nginx",
+    )
+    bases_search.add_argument("query", help="Words or a name to match")
+    bases_search.set_defaults(func=_cmd_bases_search)
 
     ## hg bases pull
     bases_pull = bases_sub.add_parser(

@@ -40,6 +40,7 @@ class Port:
 class Base:
     name:                 str
     image:                str
+    description:          str
     template:             str       | None = None
     reason:               str       | None = None
     category:             str              = "misc"
@@ -94,6 +95,7 @@ def _arg_name(image_name: str) -> str:
 def _base(
     name:                     str,
     *,
+    description:              str,
     template:                 str   | None = None,
     reason:                   str   | None = None,
     category:                 str          = "misc",
@@ -120,6 +122,7 @@ def _base(
     return Base(
         name            = name,
         image           = image,
+        description     = description,
         template        = template,
         reason          = reason,
         category        = category,
@@ -166,106 +169,146 @@ def _tcp(name: str, **kwargs) -> Base:
 
 BASES: tuple[Base, ...] = (
     _http("base/web-nginx",         80,
-        template   = "web-nginx",
-        flag_owner = "nginx:nginx",
+        description = "Static files served by nginx from /app/html. Use it for HTML and JS with no backend (e.g. PHP).",
+        template    = "web-nginx",
+        flag_owner  = "nginx:nginx",
     ),
     _http("base/web-php-nginx",     80,
-        template = "web-php-nginx",
+        description = "PHP-FPM behind nginx. App files go in /app/html. Use it to run PHP web apps/services with nginx.",
+        template    = "web-php-nginx",
     ),
     _http("base/web-php-apache",    80,
-        template = "web-php-apache",
+        description = "PHP on Apache. App files go in /app/html. Use it to run PHP web apps/services with Apache HTTPD.",
+        template    = "web-php-apache",
     ),
     _http("base/web-flask",       5000,
-        template = "web-flask",
+        description = "A Flask app loaded as /app/app.py on port 5000. Use it to run Flask web apps/services.",
+        template    = "web-flask",
     ),
     _http("base/web-fastapi",     8000,
-        template = "web-fastapi",
+        description = "A FastAPI app loaded as /app/app.py on port 8000. Use it to run FastAPI web apps/services.",
+        template    = "web-fastapi",
     ),
     _http("base/web-express",     8000,
-        template = "web-express",
+        description = "An Express app on port 8000. Use it to run ExpressJS web apps/services.",
+        template    = "web-express",
     ),
     _http("base/web-sinatra",     4567,
-        template = "web-sinatra",
+        description = "A Sinatra app loaded as /app/app.rb on port 4567.",
+        template    = "web-sinatra",
     ),
     _http("base/web-django",      8000,
-        template  = "web-django",
-        memory_mb = 384,
-        cpu_mhz   = 500,
+        description = "A Django app on port 8000.",
+        template    = "web-django",
+        memory_mb   = 384,
+        cpu_mhz     = 500,
     ),
     _http("base/web-uwsgi",       8080,
-        template  = "web-uwsgi",
-        memory_mb = 256,
-        cpu_mhz   = 400,
+        description = "A Python WSGI app served by uWSGI on port 8080.",
+        template    = "web-uwsgi",
+        memory_mb   = 256,
+        cpu_mhz     = 400,
     ),
     _http("base/web-openresty",     80,
-        template  = "web-openresty",
-        memory_mb = 256,
-        cpu_mhz   = 400,
+        description = "OpenResty, nginx with Lua, on port 80. App files go in /app/html. Use it to run OpenResty web apps/services.",
+        template    = "web-openresty",
+        memory_mb   = 256,
+        cpu_mhz     = 400,
     ),
     _http("base/web-rails",       3000,
-        template  = "web-rails",
-        memory_mb = 512,
-        cpu_mhz   = 500,
+        description = "A Rails app on port 3000.",
+        template    = "web-rails",
+        memory_mb   = 512,
+        cpu_mhz     = 500,
     ),
     _http("base/web-tomcat",      8080,
-        template  = "web-tomcat",
-        memory_mb = 768,
-        cpu_mhz   = 1000,
+        description = "A Java servlet container on port 8080. Use it to run Java web apps/services with Tomcat.",
+        template    = "web-tomcat",
+        memory_mb   = 768,
+        cpu_mhz     = 1000,
     ),
     _http("base/web-spring",      8080,
-        template  = "web-spring",
-        memory_mb = 768,
-        cpu_mhz   = 1000,
+        description = "A Spring Boot jar loaded as /app/app.jar on port 8080. Use it to run Spring Boot web apps/services.",
+        template    = "web-spring",
+        memory_mb   = 768,
+        cpu_mhz     = 1000,
     ),
     _http("base/web-native",      8080,
-        template = "web-native",
+        description = "One native binary or script copied to /app on port 8080. Use it for a Go or Rust HTTP server.",
+        template    = "web-native",
     ),
     _tcp("base/pwn-socat",
-        template = "pwn-socat",
-        category = "pwn",
+        description = "One ELF at /app/pwn, wrapped by socat on port 5000. Use it to run a native ELF binary as a TCP service.",
+        template    = "pwn-socat",
+        category    = "pwn",
     ),
     _tcp("base/pwn-xinetd",
-        template = "pwn-xinetd",
-        category = "pwn",
+        description = "One ELF wrapped by xinetd on port 5000. Use it to run a native ELF binary as a TCP service.",
+        template    = "pwn-xinetd",
+        category    = "pwn",
     ),
     _tcp("base/pwn-qemu",
-        template  = "pwn-qemu",
-        category  = "pwn",
-        memory_mb = 256,
-        cpu_mhz   = 400,
+        description = "User-mode qemu on port 5000. Use it to run a executable of different architecture on QEMU emulation.",
+        template    = "pwn-qemu",
+        category    = "pwn",
+        memory_mb   = 256,
+        cpu_mhz     = 400,
     ),
     _tcp("base/pwn-qemu-system",
-        template  = "pwn-qemu-system",
-        category  = "pwn",
-        memory_mb = 512,
-        cpu_mhz   = 1000,
+        description = "A full qemu guest on port 5000. Use it to run a executable of different architecture on QEMU emulation.",
+        template    = "pwn-qemu-system",
+        category    = "pwn",
+        memory_mb   = 512,
+        cpu_mhz     = 1000,
     ),
     _tcp("base/python-socat",
-        template = "python-socat",
+        description = "A Python TCP service loaded as /app/chall.py and wrapped by socat on port 5000. Use it to run Python scripts.",
+        template    = "python-socat",
     ),
     _tcp("base/python-gmpy2",
-        template = "python-gmpy2",
-        category = "crypto",
-        memory_mb = 512,
-        cpu_mhz   = 500,
+        description = "Python with gmpy2 for crypto, wrapped by socat on port 5000.",
+        template    = "python-gmpy2",
+        category    = "crypto",
+        memory_mb   = 512,
+        cpu_mhz     = 500,
     ),
     _tcp("base/python-numpy",
-        template  = "python-numpy",
-        memory_mb = 512,
-        cpu_mhz   = 500,
+        description = "Python with numpy, wrapped by socat on port 5000.",
+        template    = "python-numpy",
+        memory_mb   = 512,
+        cpu_mhz     = 500,
     ),
     _tcp("base/nodejs-socat",
-        template = "nodejs-socat",
+        description = "A Node.js TCP service loaded as /app/chall.js and wrapped by socat on port 5000. Use it to run Node.js scripts.",
+        template    = "nodejs-socat",
     ),
     # Language runtime bases. 8080 is only a default for `hg challenge scaffold`;
     # the versioned tag is chosen in the challenge Dockerfile via the build arg
     # (for example base/java pinned with `JAVA_VERSION=8`).
-    _http("base/java",   8080, template="java", memory_mb=512, cpu_mhz=500),
-    _http("base/python", 8080, template="python"),
-    _http("base/nodejs", 8080, template="nodejs"),
-    _http("base/ruby",   8080, template="ruby"),
-    _http("base/php",    8080, template="php"),
+    _http("base/java",   8080,
+        description = "A Java runtime on port 8080. The Dockerfile pins the version with JAVA_VERSION. Use it to run Java app as service.",
+        template    = "java",
+        memory_mb   = 512,
+        cpu_mhz     = 500,
+    ),
+    _http("base/python", 8080,
+        description = "A Python runtime on port 8080. Runtime only without service handler (e.g. socat)",
+        template    = "python",
+    ),
+    _http("base/nodejs", 8080,
+        description = "A Node.js runtime on port 8080. Runtime only without service handler (e.g. socat)",
+        template    = "nodejs",
+    ),
+    _http("base/ruby",   8080,
+        description = "A Ruby runtime on port 8080. Runtime only without service handler (e.g. socat)",
+        template    = "ruby",
+    ),
+    _http("base/php",    8080,
+        description = "A PHP runtime on port 8080. Runtime only without service handler (e.g. socat)",
+        template    = "php",
+    ),
     _base("base/eth",
+        description = "An Ethereum chain. HTTP is on port 8080 and RPC is on port 8545. The flag is /flag.",
         template    = "eth",
         category    = "blockchain",
         member      = "chain",
@@ -276,6 +319,7 @@ BASES: tuple[Base, ...] = (
         cpu_mhz     = 1000,
     ),
     _base("base/cairo",
+        description = "A Cairo and Starknet chain. HTTP is on port 8080 and RPC is on port 5050. The flag is /flag.",
         template    = "cairo",
         category    = "blockchain",
         member      = "chain",
@@ -286,6 +330,7 @@ BASES: tuple[Base, ...] = (
         cpu_mhz     = 1000,
     ),
     _base("base/solana",
+        description = "A Solana chain on linux/amd64. HTTP is on port 8080 and RPC is on port 8899. The flag is /flag.",
         template    = "solana",
         category    = "blockchain",
         member      = "chain",
@@ -297,13 +342,15 @@ BASES: tuple[Base, ...] = (
         platforms   = ("linux/amd64",),
     ),
     _base("bot/xss-puppet",
-        category  = "web",
-        reason    = "companion service, not a primary challenge base",
-        ports     = (Port("report", 3000, publish=False),),
-        memory_mb = 2048,
-        cpu_mhz   = 500,
+        description = "A companion browser bot for an XSS challenge. It is not a scaffold template. The report port is unpublished.",
+        category    = "web",
+        reason      = "companion service, not a primary challenge base",
+        ports       = (Port("report", 3000, publish=False),),
+        memory_mb   = 2048,
+        cpu_mhz     = 500,
     ),
     _base("range/root",
+        description = "A scenario host template. It is not a scaffold template. Scaffold range/debian instead.",
         category    = "range",
         runtime     = "scenario",
         member      = "box",
@@ -318,6 +365,7 @@ BASES: tuple[Base, ...] = (
         placement   = "kata",
     ),
     _base("range/debian",
+        description      = "A Debian scenario host with SSH on port 22. The player connects with ssh. The flag is /flag.",
         template         = "range-debian",
         category         = "range",
         runtime          = "scenario",
@@ -384,6 +432,103 @@ def _short_names(items: Iterable[Base | Builder]) -> list[str]:
     """
     leaves = [item.name.split("/", 1)[-1] for item in items]
     return sorted(name for name in set(leaves) if leaves.count(name) == 1)
+
+
+def _listen(base: Base) -> str:
+    if base.ports:
+        return " ".join(
+            f"{port.container}/{port.protocol}" + ("" if port.publish else " unpublished")
+            for port in base.ports
+        )
+    if base.health_type == "ready-file":
+        return "ready-file"
+    return "-"
+
+
+def _record(base: Base) -> dict:
+    return {
+        "name":         base.name,
+        "category":     base.category,
+        "runtime":      base.runtime,
+        "status":       "scaffold" if base.template else "later",
+        "listen":       _listen(base),
+        "connection":   base.connection,
+        "description":  base.description,
+    }
+
+
+_TOKEN = re.compile(r"[a-z0-9]+")
+# A whole-query hit on the name outranks the same hit on the description.
+# A token hit follows the same order. Edit distance adds at most 8.
+_NAME_QUERY = 100
+_DESC_QUERY = 40
+_NAME_TOKEN = 30
+_DESC_TOKEN = 10
+_DISTANCE   = 8
+
+
+def _tokens(text: str) -> list[str]:
+    return _TOKEN.findall(text.lower())
+
+
+def _levenshtein(left: str, right: str) -> int:
+    if left == right:
+        return 0
+    if not left:
+        return len(right)
+    if not right:
+        return len(left)
+
+    previous = list(range(len(right) + 1))
+    for index, char in enumerate(left, 1):
+        current = [index]
+        for column, other in enumerate(right, 1):
+            insert = current[column - 1] + 1
+            delete = previous[column] + 1
+            swap   = previous[column - 1] + (char != other)
+            current.append(min(insert, delete, swap))
+        previous = current
+    return previous[-1]
+
+
+def _score(query: str, base: Base) -> int:
+    """
+    Substring match plus the best edit distance.
+
+    The query is compared with the full name and the leaf. Each query token
+    is compared with each description token. ``d`` adds ``max(0, 8 - d)``.
+    """
+    folded       = query.strip().lower()
+    name         = base.name.lower()
+    leaf         = name.split("/", 1)[-1]
+    description  = base.description.lower()
+    query_tokens = _tokens(folded)
+    name_tokens  = set(_tokens(name))
+    description_tokens = set(_tokens(description))
+
+    score = 0
+    if folded in name or folded in leaf:
+        score += _NAME_QUERY
+    if folded in description:
+        score += _DESC_QUERY
+    for token in query_tokens:
+        if token in name_tokens:
+            score += _NAME_TOKEN
+        if token in description_tokens:
+            score += _DESC_TOKEN
+
+    best: int | None = None
+    for target in (name, leaf):
+        distance = _levenshtein(folded, target)
+        best = distance if best is None else min(best, distance)
+    for token in query_tokens:
+        for word in description_tokens:
+            distance = _levenshtein(token, word)
+            best = distance if best is None else min(best, distance)
+
+    if best is not None:
+        score += max(0, _DISTANCE - best)
+    return score
 
 
 ## Main Functions --------------------------------------------------------------
@@ -479,28 +624,51 @@ def scaffold_bases() -> list[str]:
     return sorted((*templates(), "none"))
 
 
+def base_records(name: str | None = None) -> dict:
+    """
+    One catalog record, or every record.
+
+    ``name`` is the short or full form ``find_base`` accepts. The result is
+    ``{"bases": [...]}`` so a caller can print one JSON object.
+    """
+    bases = BASES if name is None else (find_base(name),)
+    return {"bases": [_record(base) for base in bases]}
+
+
+def search_bases(query: str) -> dict:
+    """
+    Rank bases by a query against the name and the description.
+
+    An empty query is an error. A query that scores nothing returns
+    ``{"bases": []}``. Each hit is a catalog record plus ``score``.
+    """
+    text = query.strip()
+    if not text:
+        raise ToolError("search query is empty")
+
+    ranked: list[tuple[int, str, dict]] = []
+    for base in BASES:
+        score = _score(text, base)
+        if score <= 0:
+            continue
+        ranked.append((score, base.name, _record(base) | {"score": score}))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    return {"bases": [record for _, _, record in ranked]}
+
+
 def base_rows() -> list[tuple[str, str, str, str]]:
     """
     The catalog as rows for a caller that wants to style the columns.
 
     Returns `(name, status, listen, note)`. `status` is `scaffold` when a
-    template exists and `later` otherwise. The caller decides the color;
-    `format_bases` is the plain-text rendering of the same rows.
+    template exists and `later` otherwise. `note` is the description.
+    The caller decides the color; `format_bases` is the plain-text rendering
+    of the same rows.
     """
     rows: list[tuple[str, str, str, str]] = []
     for base in BASES:
-        status = "scaffold" if base.template else "later"
-        if base.ports:
-            listen = " ".join(
-                f"{port.container}/{port.protocol}" + ("" if port.publish else " unpublished")
-                for port in base.ports
-            )
-        elif base.health_type == "ready-file":
-            listen = "ready-file"
-        else:
-            listen = "-"
-        note = base.reason or base.connection
-        rows.append((base.name, status, listen, note))
+        record = _record(base)
+        rows.append((record["name"], record["status"], record["listen"], record["description"]))
     return rows
 
 

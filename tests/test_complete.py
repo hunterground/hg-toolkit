@@ -45,7 +45,7 @@ def test_every_command_is_offered():
     ]
 
 def test_a_group_offers_its_subcommands_and_nothing_else():
-    assert _answers(["hg", "bases"], "") == ["list", "pull", "remove", "clean"]
+    assert _answers(["hg", "bases"], "") == ["list", "describe", "search", "pull", "remove", "clean"]
     assert _answers(["hg", "images"], "") == ["list", "push"]
     assert _answers(["hg", "contest"], "") == [
         "create", "add-challenge", "publish", "scaffold", "lint", "digest", "challenges", "deploy", "convert",
@@ -108,6 +108,7 @@ def test_base_completer_filters_by_what_is_typed():
 
 def test_bases_pull_completes_a_positional_base_name():
     assert _answers(["hg", "bases", "pull"], "web-ng") == ["web-nginx"]
+    assert _answers(["hg", "bases", "describe"], "web-ng") == ["web-nginx"]
 
 def test_builders_pull_completes_a_positional_builder_name():
     assert _answers(["hg", "builders"], "") == ["list", "pull", "remove", "clean"]

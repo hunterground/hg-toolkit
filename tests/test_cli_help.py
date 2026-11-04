@@ -13,6 +13,8 @@ LEAF_COMMANDS = [
     (["logout"], "Sign out and remove the stored token."),
     (["whoami"], "Show the signed-in account."),
     (["bases", "list"], "List the base images this toolkit knows."),
+    (["bases", "describe"], "Print one base, or every base, as JSON."),
+    (["bases", "search"], "Rank bases by a query against the name and the description."),
     (["bases", "pull"], "Pull base images from Docker Hub and retag them locally."),
     (["bases", "remove"], "Remove base images pulled onto this machine."),
     (["bases", "clean"], "Remove every base image pulled onto this machine."),
@@ -93,7 +95,7 @@ def test_bases_group_help_shows_summary_and_example(capsys):
     assert exc.value.code == 0
 
     out = capsys.readouterr().out
-    assert "List, pull, or remove the base images this toolkit knows." in out
+    assert "List, describe, search, pull, or remove the base images this toolkit knows." in out
     assert "Examples:" in out
     assert "hg bases pull" in out
 
