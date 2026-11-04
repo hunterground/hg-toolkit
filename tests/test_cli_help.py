@@ -9,7 +9,7 @@ import pytest
 ## Fixtures ----------------------------------------------------------------------------------------
 # Every leaf command, its help path, and the summary the help must show.
 LEAF_COMMANDS = [
-    (["login"],  "Sign in and store an API token."),
+    (["login"],  "Sign in with a password or store an API token."),
     (["logout"], "Sign out and remove the stored token."),
     (["whoami"], "Show the signed-in account."),
     (["bases", "list"], "List the base images this toolkit knows."),

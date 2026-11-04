@@ -12,11 +12,17 @@ import os
 # platform moves to its production host.
 DEFAULT_API_ORIGIN = "https://hntr-backend.archonlabs.id"
 
+# A password login stores a staff session. An API token login stores the
+# long-lived hgt_ secret and does not have an email on this machine.
+AUTH_SESSION   = "session"
+AUTH_API_TOKEN = "api_token"
+
 
 @dataclass
 class Profile:
     url:        str
     email:      str
+    auth:       str = AUTH_SESSION
 
 
 def config_home(env: Mapping[str, str] | None = None) -> Path:
@@ -80,15 +86,23 @@ def load_profile(directory: Path) -> Profile | None:
     if not isinstance(data, dict):
         raise ToolError(f"{path} must be a JSON object")
 
+    auth  = data.get("auth", AUTH_SESSION)
     url   = data.get("url")
-    email = data.get("email")
-    if not isinstance(url, str) or not isinstance(email, str) or not url or not email:
+    email = data.get("email", "")
+    if auth not in (AUTH_SESSION, AUTH_API_TOKEN) or not isinstance(auth, str):
+        raise ToolError(f"{path} has an unknown auth")
+    if not isinstance(url, str) or not isinstance(email, str) or not url:
         raise ToolError(f"{path} needs url and email")
-    return Profile(url=url, email=email)
+    if auth == AUTH_SESSION and not email:
+        raise ToolError(f"{path} needs url and email")
+    return Profile(url=url, email=email, auth=auth)
 
 
 def save_profile(directory: Path, profile: Profile) -> None:
+    payload = {"url": profile.url, "email": profile.email}
+    if profile.auth != AUTH_SESSION:
+        payload["auth"] = profile.auth
     write_private(
         directory / "config.json",
-        json.dumps({"url": profile.url, "email": profile.email}, indent=2) + "\n",
+        json.dumps(payload, indent=2) + "\n",
     )

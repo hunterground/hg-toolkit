@@ -8,7 +8,16 @@ from pathlib        import Path
 from hg             import api as hg_api
 from hg.api         import APIError, Client, Session, urllib_transport
 from hg.cli         import main
-from hg.config      import DEFAULT_API_ORIGIN, Profile, load_profile, normalize_api_url, resolve_origin, save_profile
+from hg.config      import (
+    AUTH_API_TOKEN,
+    AUTH_SESSION,
+    DEFAULT_API_ORIGIN,
+    Profile,
+    load_profile,
+    normalize_api_url,
+    resolve_origin,
+    save_profile,
+)
 from hg.credentials import SERVICE, CredentialStore, Secret
 from hg.errors      import ToolError
 from hg.remote      import (
@@ -281,6 +290,104 @@ def test_unauthorized_retries_refresh_once(tmp_path):
         session.whoami()
     refresh_calls = [call for call in script.calls if call[1].endswith("/auth/refresh")]
     assert len(refresh_calls) == 1
+
+
+TOKEN = "hgt_testtokenvalue"
+PREFIX = "hgt_testto"
+
+
+def _api_session(tmp_path, script, *, token: str = TOKEN) -> Session:
+    store = CredentialStore(tmp_path, force_file=True)
+    store.save(ORIGIN, Secret("", token, 0, AUTH_API_TOKEN))
+    save_profile(tmp_path, Profile(ORIGIN, "", AUTH_API_TOKEN))
+    return Session.open(directory=tmp_path, store=store, transport=script, env={})
+
+
+def test_login_token_stores_an_api_token_and_skips_staff_login(tmp_path):
+    script = Script([ok({"base": [], "image": [], "registry": []})])
+    store = CredentialStore(tmp_path, force_file=True)
+    prefix = Session.blank(directory=tmp_path, store=store, transport=script).login_token(
+        ORIGIN, "  " + TOKEN + "  "
+    )
+    assert prefix == PREFIX
+    assert script.calls[0][0] == "GET"
+    assert script.calls[0][1] == ORIGIN + "/api/v1/challenge-images"
+    assert script.calls[0][2]["Authorization"] == "Bearer " + TOKEN
+    saved = store.load(ORIGIN)
+    assert saved is not None
+    assert saved.kind == AUTH_API_TOKEN
+    assert saved.refresh_token == ""
+    assert saved.access_token == TOKEN
+    assert saved.fresh()
+    profile = load_profile(tmp_path)
+    assert profile is not None
+    assert profile.auth == AUTH_API_TOKEN
+    assert profile.email == ""
+    assert TOKEN not in (tmp_path / "config.json").read_text(encoding="utf-8")
+
+
+def test_login_token_rejects_a_value_that_is_not_an_api_token(tmp_path):
+    script = Script([])
+    store = CredentialStore(tmp_path, force_file=True)
+    session = Session.blank(directory=tmp_path, store=store, transport=script)
+    with pytest.raises(ToolError, match="hgt_"):
+        session.login_token(ORIGIN, "ci-token")
+    assert script.calls == []
+    assert store.load(ORIGIN) is None
+
+
+def test_stored_api_token_whoami_probes_challenge_images(tmp_path):
+    script = Script([ok({"base": [], "image": [], "registry": []})])
+    session = _api_session(tmp_path, script)
+    assert session.whoami() == {"auth": "api token", "prefix": PREFIX}
+    assert script.calls[0][1].endswith("/api/v1/challenge-images")
+    assert script.calls[0][2]["Authorization"] == "Bearer " + TOKEN
+    assert not any("/internal/" in call[1] for call in script.calls)
+
+
+def test_stored_api_token_is_not_refreshed(tmp_path):
+    script = Script([err(401, "UNAUTHORIZED", "invalid token")])
+    session = _api_session(tmp_path, script)
+    with pytest.raises(APIError):
+        session.client().request("GET", "/api/v1/admin/challenges/web-01")
+    assert len(script.calls) == 1
+    assert script.calls[0][2]["Authorization"] == "Bearer " + TOKEN
+    assert not any(call[1].endswith("/auth/refresh") for call in script.calls)
+
+
+def test_stored_api_token_logout_is_local(tmp_path):
+    script = Script([])
+    store = CredentialStore(tmp_path, force_file=True)
+    store.save(ORIGIN, Secret("", TOKEN, 0, AUTH_API_TOKEN))
+    save_profile(tmp_path, Profile(ORIGIN, "", AUTH_API_TOKEN))
+    session = Session.open(directory=tmp_path, store=store, transport=script, env={})
+    assert session.logout() == AUTH_API_TOKEN
+    assert script.calls == []
+    assert store.load(ORIGIN) is None
+
+
+def test_env_api_token_is_not_saved_or_refreshed(tmp_path):
+    script = Script([err(401, "UNAUTHORIZED", "invalid token")])
+    store = CredentialStore(tmp_path, force_file=True)
+    session = Session.open(
+        directory=tmp_path,
+        store=store,
+        transport=script,
+        env={"HG_API_URL": ORIGIN, "HG_ACCESS_TOKEN": TOKEN},
+    )
+    with pytest.raises(APIError):
+        session.whoami()
+    assert script.calls[0][1].endswith("/api/v1/challenge-images")
+    assert script.calls[0][2]["Authorization"] == "Bearer " + TOKEN
+    assert not any(call[1].endswith("/auth/refresh") for call in script.calls)
+    assert not (tmp_path / "credentials.json").exists()
+    assert load_profile(tmp_path) is None
+
+
+def test_a_secret_without_kind_stays_a_session():
+    loaded = Secret.from_json('{"refresh_token": "r", "access_token": "a", "expires_at": 10}')
+    assert loaded.kind == AUTH_SESSION
+    assert loaded.fresh(now=0) is False
 
 
 def test_env_token_is_not_saved_or_refreshed(tmp_path):
@@ -825,6 +932,64 @@ def test_cli_login_whoami_and_logout_over_http(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         main(["whoami"])
     assert exc.value.code == 1
+
+
+def test_cli_token_login_whoami_and_logout_over_http(tmp_path, monkeypatch, capsys):
+    seen = []
+
+    def route(method, path, headers, body):
+        seen.append((method, path, headers.get("Authorization"), body))
+        if path == "/api/v1/challenge-images" and method == "GET":
+            return 200, {"success": True, "data": {"base": [], "image": [], "registry": []}}
+        return 500, {"success": False, "error": {"code": "INTERNAL", "message": path}}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self._respond()
+
+        def do_POST(self):
+            self._respond()
+
+        def _respond(self):
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            body = self.rfile.read(length) if length else b""
+            status, payload = route(self.command, self.path, dict(self.headers), body)
+            raw = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, fmt, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    try:
+        monkeypatch.setattr("hg.cli.getpass.getpass", lambda prompt="": TOKEN)
+        main(["login", "--url", f"http://{host}:{port}", "--token"])
+        main(["whoami"])
+        main(["logout"])
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+    out = capsys.readouterr().out
+    assert f"logged in with API token {PREFIX}" in out
+    assert "auth    api token" in out
+    assert f"prefix  {PREFIX}" in out
+    assert "revoked in the admin console" in out
+    assert TOKEN not in out
+    assert not (tmp_path / "hg" / "credentials.json").exists()
+    assert TOKEN not in (tmp_path / "hg" / "config.json").read_text(encoding="utf-8")
+    assert [call[0] for call in seen] == ["GET", "GET"]
+    assert all(call[1] == "/api/v1/challenge-images" for call in seen)
+    assert all(call[2] == "Bearer " + TOKEN for call in seen)
+
 
 class _Timeout(Exception):
     """Raised by the fake urlopen so the test never waits on a network stack."""

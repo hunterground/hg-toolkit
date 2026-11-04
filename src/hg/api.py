@@ -5,7 +5,15 @@ HunterGround API client for Backend service.
 from collections.abc    import Callable, Mapping
 from pathlib            import Path
 from typing             import Any
-from hg.config          import Profile, config_home, load_profile, resolve_origin, save_profile
+from hg.config          import (
+    AUTH_API_TOKEN,
+    AUTH_SESSION,
+    Profile,
+    config_home,
+    load_profile,
+    resolve_origin,
+    save_profile,
+)
 from hg.credentials     import CredentialStore, Secret
 from hg.errors          import ToolError
 import json
@@ -19,6 +27,19 @@ import certifi
 
 
 Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, bytes]]
+
+# core-backend marks a long-lived pipeline token with this prefix. The staff
+# list shows the prefix plus the next six characters, and nothing more.
+API_TOKEN_PREFIX = "hgt_"
+_API_TOKEN_PREFIX_LEN = len(API_TOKEN_PREFIX) + 6
+
+
+def token_prefix(token: str) -> str:
+    return token[:_API_TOKEN_PREFIX_LEN]
+
+
+def _api_token(token: str) -> bool:
+    return token.startswith(API_TOKEN_PREFIX)
 
 
 class APIError(ToolError):
@@ -136,7 +157,11 @@ class Client:
 
 
 class Session:
-    """A logged-in staff session. CI may set HG_API_URL and HG_ACCESS_TOKEN instead."""
+    """A logged-in staff session, or a stored API token.
+
+    CI may set HG_API_URL and HG_ACCESS_TOKEN instead. An hgt_ value in that
+    variable is an API token: it is not saved and it is not refreshed.
+    """
 
     def __init__(self,
         *,
@@ -146,6 +171,7 @@ class Session:
         store:          CredentialStore,
         transport:      Transport           | None = None,
         env_token:      str = "",
+        auth:           str = AUTH_SESSION,
     ):
         self.url       = url
         self.email     = email
@@ -153,6 +179,7 @@ class Session:
         self.store     = store
         self.transport = transport
         self.env_token = env_token
+        self.auth      = auth
 
     @classmethod
     def open(cls,
@@ -174,6 +201,7 @@ class Session:
                 store     = creds,
                 transport = transport,
                 env_token = token,
+                auth      = AUTH_API_TOKEN if _api_token(token) else AUTH_SESSION,
             )
         profile = load_profile(home)
         if profile is None:
@@ -185,6 +213,7 @@ class Session:
             directory = home,
             store     = creds,
             transport = transport,
+            auth      = profile.auth,
         )
 
     @classmethod
@@ -229,19 +258,35 @@ class Session:
         return self._refresh(secret)
 
 
+    def _stored(self) -> Secret | None:
+        if not self.url:
+            return None
+        return self.store.load(self.url)
+
+    def uses_api_token(self) -> bool:
+        """True when the active credential is an hgt_ token, from the env or the keychain."""
+        if self.env_token:
+            return _api_token(self.env_token)
+
+        secret = self._stored()
+        if secret is not None:
+            return secret.kind == AUTH_API_TOKEN
+        return self.auth == AUTH_API_TOKEN
+
     ## Main API methods ---------------------------------------------------------------------------------
     def client(self) -> Client:
-        refresh = None if self.env_token else self._refresh_for_client
+        # An env token is used as-is. A stored API token has no refresh grant.
+        refresh = None if self.env_token or self.uses_api_token() else self._refresh_for_client
         return Client(self.url, self.access_token(), transport=self.transport, refresh=refresh)
 
     def access_token(self) -> str:
         if self.env_token:
             return self.env_token
 
-        secret = self.store.load(self.url)
+        secret = self._stored()
         if secret is None or not secret.access_token:
             raise ToolError("not logged in; run hg login")
-        if secret.fresh():
+        if secret.kind == AUTH_API_TOKEN or secret.fresh():
             return secret.access_token
         return self._refresh(secret)
 
@@ -266,6 +311,7 @@ class Session:
         self.url   = origin
         self.email = email
         self.env_token = ""
+        self.auth = AUTH_SESSION
         self.store.save(
             origin,
             Secret(
@@ -278,14 +324,63 @@ class Session:
         user = data.get("user")
         return user if isinstance(user, dict) else {"email": email}
 
+    def login_token(self, url: str | None, token: str) -> str:
+        """Check an API token, then store it. The plaintext is not written to the profile."""
+        token = token.strip()
+        if not token:
+            raise ToolError("API token is required")
+        if (
+            not _api_token(token)
+            or len(token) <= len(API_TOKEN_PREFIX)
+            or any(ch.isspace() for ch in token)
+        ):
+            raise ToolError("API token must start with hgt_")
+
+        origin = resolve_origin(os.environ, url.strip() if url else None)
+        Client(origin, token, transport=self.transport).request(
+            "GET",
+            "/api/v1/challenge-images",
+        )
+
+        self.url = origin
+        self.email = ""
+        self.env_token = ""
+        self.auth = AUTH_API_TOKEN
+        self.store.save(
+            origin,
+            Secret(
+                refresh_token = "",
+                access_token  = token,
+                expires_at    = 0,
+                kind          = AUTH_API_TOKEN,
+            ),
+        )
+        save_profile(self.directory, Profile(url=origin, email="", auth=AUTH_API_TOKEN))
+        return token_prefix(token)
+
     def whoami(self) -> dict:
+        if self.uses_api_token():
+            # /internal/me is outside the token's scope. A read of the image
+            # list is in scope and confirms the server still accepts the token.
+            self.client().request("GET", "/api/v1/challenge-images")
+            return {"auth": "api token", "prefix": token_prefix(self.access_token())}
+
         data = self.client().request("GET", "/api/v1/internal/me")
         if not isinstance(data, dict):
             raise ToolError("whoami response was empty")
         return data
 
-    def logout(self) -> None:
-        secret  = self.store.load(self.url)
+    def logout(self) -> str:
+        """Drop the local credential. Returns api_token when nothing was revoked remotely."""
+        secret = self._stored()
+        if self.uses_api_token():
+            token = self.env_token or (secret.access_token if secret else "")
+            if not token:
+                raise ToolError("not logged in; run hg login")
+            # Logout is a staff-session route, and it would not revoke this token.
+            self.store.delete(self.url)
+            return AUTH_API_TOKEN
+
         token   = self.env_token or (secret.access_token if secret else "")
         refresh = secret.refresh_token if secret else ""
         if not token and not refresh:
@@ -301,3 +396,4 @@ class Session:
             pass
         finally:
             self.store.delete(self.url)
+        return AUTH_SESSION

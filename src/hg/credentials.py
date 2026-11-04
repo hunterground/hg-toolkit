@@ -6,7 +6,7 @@ Support OS keychain with fallback to mode-0600 file.
 
 from dataclasses    import dataclass
 from pathlib        import Path
-from hg.config      import write_private
+from hg.config      import AUTH_API_TOKEN, AUTH_SESSION, write_private
 from hg.errors      import ToolError
 from hg             import style
 import json
@@ -23,8 +23,12 @@ class Secret:
     refresh_token:      str
     access_token:       str
     expires_at:         float
+    kind:               str = AUTH_SESSION
 
     def fresh(self, now: float | None = None) -> bool:
+        # An API token is not a JWT. It stays until the server rejects it.
+        if self.kind == AUTH_API_TOKEN:
+            return True
         current = time.time() if now is None else now
         return self.expires_at - REFRESH_SKEW > current
 
@@ -34,14 +38,18 @@ class Secret:
                 "refresh_token":    self.refresh_token,
                 "access_token":     self.access_token,
                 "expires_at":       self.expires_at,
+                "kind":             self.kind,
             }
         )
 
     @classmethod
     def from_json(cls, raw: str) -> "Secret":
         try:
-            data = json.loads(raw)
+            data       = json.loads(raw)
             expires_at = float(data["expires_at"])
+            kind       = data.get("kind", AUTH_SESSION)
+            if kind not in (AUTH_SESSION, AUTH_API_TOKEN):
+                raise ValueError(kind)
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             raise ToolError("stored credentials are malformed; run hg login again") from exc
 
@@ -49,6 +57,7 @@ class Secret:
             refresh_token = data.get("refresh_token", ""),
             access_token  = data.get("access_token",  ""),
             expires_at    = expires_at,
+            kind          = kind,
         )
 
 

@@ -10,6 +10,7 @@ from collections.abc    import Callable
 from dataclasses        import asdict
 from pathlib            import Path
 from hg.api             import Session
+from hg.config          import AUTH_API_TOKEN
 from hg.build           import build_challenge
 from hg.catalog         import (
     CATEGORIES, 
@@ -158,21 +159,38 @@ def _write_help(stream: object, text: str) -> None:
 
 #### -- Authorization --------------------------------------------------------------------------------
 def _cmd_login(args: argparse.Namespace) -> None:
-    """Authenticate to the platform and store the token for the API access"""
+    """Authenticate to the platform and store the credential for API access."""
+    if args.token:
+        token  = getpass.getpass("API token: ")
+        prefix = Session.blank().login_token(args.url, token)
+        style.ok("logged in with API token ", style.value(prefix))
+        return
+
     password = getpass.getpass("Password: ")
     user     = Session.blank().login(args.url, args.email, password)
     style.ok("logged in as ", style.value(user.get("email") or args.email))
 
 
 def _cmd_logout(_args: argparse.Namespace) -> None:
-    """Revoke the session and remove stored token"""
-    _session().logout()
+    """Revoke a staff session, or remove a stored API token from this machine."""
+    if _session().logout() == AUTH_API_TOKEN:
+        style.ok(
+            "removed the stored API token; it remains valid on the server "
+            "until revoked in the admin console"
+        )
+        return
     style.ok("logged out")
 
 
 def _cmd_whoami(_args: argparse.Namespace) -> None:
     """Print the account information"""
     user = _session().whoami()
+    if user.get("auth") == "api token":
+        style.table([
+            (style.dim("auth"),   style.label(user["auth"])),
+            (style.dim("prefix"), style.value(user.get("prefix", ""))),
+        ])
+        return
     style.table([
         (style.dim("email"),    style.value(user.get("email", ""))),
         (style.dim("username"), style.value(user.get("username", ""))),
@@ -661,13 +679,18 @@ def build_parser() -> _HelpParser:
     ## hg login
     login = sub.add_parser(
         "login",
-        help    = "Sign in and store an API token",
-        summary = "Sign in and store an API token.",
-        example = "hg login --email staff@example.com",
+        help    = "Sign in with a password or store an API token",
+        summary = "Sign in with a password or store an API token.",
+        example = "\n".join((
+            "hg login --email staff@example.com",
+            "hg login --token",
+        )),
         section = "Account",
     )
-    login.add_argument("--url",   help=argparse.SUPPRESS)
-    login.add_argument("--email", required=True, help="Account email")
+    login.add_argument("--url", help=argparse.SUPPRESS)
+    account = login.add_mutually_exclusive_group(required=True)
+    account.add_argument("--email", help="Account email")
+    account.add_argument("--token", action="store_true", help="Prompt for an API token")
     login.set_defaults(func=_cmd_login)
 
     ## hg logout

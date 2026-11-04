@@ -208,12 +208,19 @@ spec:
 
 ## Platform
 
-Staff commands talk to `https://hntr-backend.archonlabs.id`. Set `HG_API_URL` for another host. The password is prompted and is not stored. Tokens go into the OS keychain.
+Staff commands talk to `https://hntr-backend.archonlabs.id`. Set `HG_API_URL` for another host.
+
+`hg login --email` opens a staff session. The password is prompted and is not stored. The session tokens go into the OS keychain.
+
+An API token (`hgt_…`, created in the admin console) manages challenges and contests without a password. Store it with `hg login --token`, or set `HG_ACCESS_TOKEN` for one shell or for CI. `HG_ACCESS_TOKEN` overrides a stored login and is not written to the keychain. `hg logout` removes a stored API token from this machine. The token stays valid on the server until it is revoked in the admin console.
 
 ```sh
 docker login
 hg images push --namespace <dockerhub-user>
 hg login --email staff@example.com
+hg whoami
+
+hg login --token
 hg whoami
 
 hg challenge push
