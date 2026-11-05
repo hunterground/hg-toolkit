@@ -121,6 +121,7 @@ def _contest(args: argparse.Namespace) -> tuple[dict, int]:
         force           = args.force,
         ref             = args.ref,
         subdir          = args.subdir,
+        with_ci         = not args.no_ci,
     )
 
 
@@ -173,6 +174,7 @@ def _contest_arguments(parser, flag) -> None:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--ref")
     parser.add_argument("--subdir")
+    parser.add_argument("--no-ci", action="store_true", help="skip the GitHub Actions build workflow")
 
 
 def add_commands(challenge_sub, contest_sub, flag) -> None:

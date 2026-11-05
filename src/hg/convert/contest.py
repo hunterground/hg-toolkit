@@ -164,6 +164,7 @@ def convert_contest(
     force:          bool           = False,
     ref:            str     | None = None,
     subdir:         str     | None = None,
+    with_ci:        bool           = True,
 ) -> tuple[dict, int]:
     """Propose a contest, then convert each challenge into it once the schedule is known."""
     chosen = decision or {}
@@ -250,6 +251,7 @@ def convert_contest(
         state           = state,
         force           = force,
         decisions       = _challenge_decisions(chosen),
+        with_ci         = with_ci,
     )
     payload["id"] = workspace
     payload["contest"] = proposed["contest"]

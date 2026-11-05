@@ -276,6 +276,7 @@ def _cmd_contest_scaffold(args: argparse.Namespace) -> None:
         description   = args.description,
         rules         = args.rules,
         participation = args.participation,
+        with_ci       = not args.no_ci,
     )
     style.ok("created ", style.value(dest))
 
@@ -519,6 +520,7 @@ def _cmd_scaffold(args: argparse.Namespace) -> None:
         title        = args.title,
         author       = args.author,
         category     = args.category,
+        with_ci      = not args.no_ci,
     )
     style.ok("created ", style.value(dest))
 
@@ -817,6 +819,10 @@ def build_parser() -> _HelpParser:
         help      = _PARTICIPATION,
     )
     _flag(contest_scaffold, "--dest", required=True, completer=directories, help="Directory to create")
+    contest_scaffold.add_argument("--no-ci",
+        action = "store_true",
+        help   = "Skip the GitHub Actions build workflow",
+    )
     contest_scaffold.set_defaults(func=_cmd_contest_scaffold)
 
     ## hg contest lint
@@ -1048,6 +1054,10 @@ def build_parser() -> _HelpParser:
     _flag(scaffold, "--dest", required=True, completer=directories, help="Directory to create")
     scaffold.add_argument("--title",                    help="Challenge title. Defaults to the id")
     scaffold.add_argument("--author", default="author", help="Author name. Defaults to author")
+    scaffold.add_argument("--no-ci",
+        action = "store_true",
+        help   = "Skip the GitHub Actions build workflow",
+    )
     scaffold.set_defaults(func=_cmd_scaffold)
 
     ## hg challenge lint

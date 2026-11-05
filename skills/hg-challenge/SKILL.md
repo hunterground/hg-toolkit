@@ -33,6 +33,8 @@ hg challenge run
 hg challenge solve
 ```
 
-`lint` checks the schema. Unknown keys fail. `build` tags `challenges/<category>/<id>:local`. `run` binds published ports on `127.0.0.1`, generates each dynamic flag, and prints the player connection. `solve` runs `scripts.test`. The script must print the flag on stdout. Run `solve` again as the solver changes. `hg challenge verify` is the later gate: strict lint, build, run, solver, then it removes the instance. Run it once before push or in CI.
+`lint` checks the schema. Unknown keys fail. `build` tags `challenges/<category>/<id>:local`. `run` binds published ports on `127.0.0.1`, generates each dynamic flag, and prints the player connection. `solve` runs `scripts.test`. The script must print the flag on stdout. Run `solve` again as the solver changes. `hg challenge verify` is the local gate: strict lint, build, run, solver, then it removes the instance. Run it once before pushing the tree. CI does not run it.
 
-`hg challenge push` is a separate step, after `hg images push`. A tree written by `hg challenge convert` continues here: lint, run, and solve it the same way. The walkthrough is `docs/examples/challenge.md`. A static handout is `docs/examples/static-challenge.md`. Conversion is `docs/examples/convert.md`.
+Scaffold writes `.github/workflows/build.yaml`. On push to `main` it pulls this challenge's base images, builds, pushes to GHCR, and commits `image.registry` and `image.digest` with `[skip ci]`. Pass `--no-ci` to skip it, or delete `.github/` to remove it. After that run is green, `git pull`, then `hg challenge push`. The push reads the pins from the local manifest and does not touch git. `hg images push` is the manual Docker Hub path when CI is not used.
+
+A tree written by `hg challenge convert` continues here: lint, run, and solve it the same way. The walkthrough is `docs/examples/challenge.md`. A static handout is `docs/examples/static-challenge.md`. Conversion is `docs/examples/convert.md`.

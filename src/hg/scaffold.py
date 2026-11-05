@@ -15,6 +15,7 @@ from hg.catalog             import (
     hub_ref,
     require_template,
 )
+from hg.ci                  import write_challenge_ci
 from hg.errors              import ToolError
 from hg.flags               import DEFAULT_CONTENT
 import re
@@ -288,6 +289,7 @@ def create_challenge(
     author:             str                         = "author",
     category:           str                  | None = None,
     digest_for:         Callable[[str], str] | None = None,
+    with_ci:            bool                        = True,
 ) -> Path:
     # ensure the slug is valid, author should ensure the slug is available
     if challenge_id is None or dest is None:
@@ -314,6 +316,8 @@ def create_challenge(
         build = private / "build.sh"
         build.write_text(BUILD_SH, encoding="utf-8")
         build.chmod(0o755)
+        if with_ci:
+            write_challenge_ci(dest)
         return dest
 
     if category is not None:
@@ -337,4 +341,6 @@ def create_challenge(
         SOLVE_SH,
     )
     _copy_template(base.template or "", context)
+    if with_ci:
+        write_challenge_ci(dest)
     return dest

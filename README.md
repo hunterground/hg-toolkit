@@ -36,7 +36,7 @@ hg challenge scaffold --base web-nginx --id web-xss-01 --dest ../web-xss-01
 cd ../web-xss-01
 ```
 
-Scaffold writes `challenge.yaml` (`spawn: image`, `state: hidden`), a Dockerfile that `FROM`s the base through a build-arg, `private/writeup.md`, and `private/solve.sh`. It fills `build.fromDigest` with the base image's manifest-list digest. `--base` accepts `web-nginx` or `base/web-nginx`. Omitting `--base` writes a static challenge with no instance and needs `--category`.
+Scaffold writes `challenge.yaml` (`spawn: image`, `state: hidden`), a Dockerfile that `FROM`s the base through a build-arg, `private/writeup.md`, and `private/solve.sh`. It fills `build.fromDigest` with the base image's manifest-list digest. `--base` accepts `web-nginx` or `base/web-nginx`. Omitting `--base` writes a static challenge with no instance and needs `--category`. Both scaffold commands also write `.github/workflows/build.yaml`. On push to `main` that workflow pulls the challenge's base images, builds, pushes to GHCR, and commits `image.registry` and `image.digest` back with `[skip ci]`. Pass `--no-ci` to skip it, or delete `.github/` to remove it.
 
 Edit the app, replace the writeup and solver stubs, then check it locally. [docs/examples/challenge.md](docs/examples/challenge.md) walks through a Flask challenge from scaffold to `verify`.
 
@@ -51,7 +51,7 @@ hg challenge stop
 
 `lint` checks the tree against the schema. Unknown keys fail. `build` tags `challenges/<category>/<id>:local` (for example `challenges/web/web-xss-01:local`) and pulls a missing base from Docker Hub under the `hunterground` org. `run` binds published ports on `127.0.0.1`, generates each dynamic flag as `flag{` plus 32 hex characters, and prints the player connection. `status` reports whether each container is running, the published port, and the connection recorded by `run`. It exits non-zero when the graph is not fully up. A static challenge reports `static`. `solve` runs `scripts.test` against that graph. `stop` removes the containers and keeps the image. `clean` removes the `:local` tag as well.
 
-`verify` is the check CI runs: strict lint, build, run, solver, then cleanup.
+`verify` stays on the author's machine: strict lint, build, run, solver, then cleanup. CI does not run it.
 
 ```sh
 hg challenge verify
@@ -229,7 +229,9 @@ hg contest deploy --path ../spring-2026
 
 `hg images push` tags the `:local` image as `<dockerhub-user>/challenges-<category>-<id>:<version>`, pushes it with the current Docker login, and writes `image.registry` and `image.digest`. The Hub repository must be public. `hg challenge build` tags the host architecture, so publish that image only when the platform nodes run the same one.
 
-`hg challenge push` creates or updates the catalogue record. It does not upload the image again. It sends `image.registry@image.digest`, one flag, the port from `player.entry`, and `private/writeup.md` once that file is no longer the scaffold stub. A new challenge stays a draft unless you pass `--publish`. A local contest is published with `hg contest lint`, then `hg contest deploy`, after `hg images push`. `deploy` checks every instance pin before it creates or updates the contest, then pushes each challenge, uploads handouts built into `dist/`, and publishes the contest when `visibility: published`.
+Alternatively, you can push the challenge or contest to github repository. The GitHub Actions will be triggered to build the image and pushes it to `ghcr.io/<owner>/<repo>/<flattened-logical>:<version>` then commits the pins. After that run is green, `git pull` brings the pin commit onto this machine. 
+
+`hg challenge push` creates or updates the catalogue record. It does not upload the image again. It sends `image.registry@image.digest`, one flag, the port from `player.entry`, and `private/writeup.md` once that file is no longer the scaffold stub. A new challenge stays a draft unless you pass `--publish`. A local contest is published with `hg contest lint`, then `hg contest deploy`, after the pins are in `challenge.yaml`. `deploy` checks every instance pin before it creates or updates the contest, then pushes each challenge, uploads handouts built into `dist/`, and publishes the contest when `visibility: published`.
 
 A contest that already exists on the platform, with no local tree:
 

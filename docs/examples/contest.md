@@ -21,9 +21,12 @@ hg contest scaffold --id spring-2026 --title "Spring 2026" --type open \
 ```text
 spring-2026/
   contest.yaml
+  .github/workflows/build.yaml
   README.md
   .gitignore
 ```
+
+`.github/workflows/build.yaml` runs on push to `main`. For each child with `challenge.yaml` it pulls that child's base images, builds, pushes to GHCR, and commits the pins back with `[skip ci]`. A static child is skipped. Pass `--no-ci` to skip the workflow, or delete `.github/` to remove it.
 
 `contest.yaml` starts with `visibility: draft` and `description: Replace this description.` `spec.challenges` is omitted until you add it. A draft contest is not published on deploy.
 
@@ -86,6 +89,7 @@ The tree is then:
 ```text
 spring-2026/
   contest.yaml
+  .github/workflows/build.yaml
   README.md
   .gitignore
   web-note-01/
@@ -133,16 +137,22 @@ From inside `/path/to/spring-2026`, the same commands work without `--path`.
 
 Log in once. The password is prompted and is not stored. Tokens go into the OS keychain.
 
-Publish each instance image before deploy. `hg challenge build` must already have produced the `:local` tag. The Docker Hub repository must be public.
+Push the contest to `main`. The build workflow publishes each instance image to GHCR and commits `image.registry` and `image.digest` into that child's `challenge.yaml`. When the run is green:
 
 ```sh
-docker login
-hg images push --namespace <dockerhub-user> --path /path/to/spring-2026/web-note-01
+git pull
 hg login --email staff@example.com
 hg contest deploy --path /path/to/spring-2026
 ```
 
-`hg images push` writes `image.registry` and `image.digest` on the player service. `deploy` creates or updates the contest, pushes each challenge, and uploads handouts built into `dist/`. It does not `docker push`. It sends `image.registry@image.digest`. With `visibility: draft` the contest stays unpublished. Set `visibility: published` before deploy when the contest should go live.
+`git pull` collects the pin commit. `deploy` reads those pins from the local tree. It does not push git and it does not `docker push`. It creates or updates the contest, pushes each challenge, and uploads handouts built into `dist/`. It sends `image.registry@image.digest`. With `visibility: draft` the contest stays unpublished. Set `visibility: published` before deploy when the contest should go live.
+
+To publish an image from this machine instead, `hg challenge build` must already have produced the `:local` tag and the Docker Hub repository must be public:
+
+```sh
+docker login
+hg images push --namespace <dockerhub-user> --path /path/to/spring-2026/web-note-01
+```
 
 ## Challenges already on the platform
 

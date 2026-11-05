@@ -18,6 +18,7 @@ from typing                 import Any
 from jsonschema             import Draft202012Validator
 from jsonschema.exceptions  import ValidationError
 from hg.catalog             import ID_HINT, ID_RE
+from hg.ci                  import write_contest_ci
 from hg.digest              import manifest_digest
 from hg.errors              import ToolError
 from hg.lint                import lint_challenge, load_manifest
@@ -381,6 +382,7 @@ def create_contest_tree(
     description:    str        = "",
     rules:          str        = "",
     participation:  str | None = None,
+    with_ci:        bool       = True,
 ) -> Path:
     if not ID_RE.fullmatch(contest_id):
         raise ToolError(
@@ -431,4 +433,6 @@ def create_contest_tree(
     )
     (dest / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
     (dest / "README.md").write_text(CONTEST_README, encoding="utf-8")
+    if with_ci:
+        write_contest_ci(dest)
     return dest

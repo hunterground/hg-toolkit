@@ -56,6 +56,7 @@ def _prepare_dest(
     ends_at:        str     | None,
     description:    str,
     participation:  str     | None = None,
+    with_ci:        bool           = True,
 ) -> None:
     if dest.exists():
         if not (dest / "contest.yaml").is_file():
@@ -75,6 +76,7 @@ def _prepare_dest(
             ends_at     = ends_at,
             description     = description,
             participation   = participation or None,
+            with_ci         = with_ci,
         )
     except ToolError as exc:
         fail(str(exc))
@@ -342,6 +344,7 @@ def convert_batch(
     ref:            str     | None = None,
     subdir:         str     | None = None,
     decisions:      dict    | None = None,
+    with_ci:        bool           = True,
 ) -> tuple[dict, int]:
     """Convert each discovered challenge. Return the JSON body and the exit code."""
     destination = Path(dest).expanduser().resolve() if dest else None
@@ -367,6 +370,7 @@ def convert_batch(
                 ends_at     = ends_at,
                 description     = description,
                 participation   = participation,
+                with_ci         = with_ci,
             )
         results = []
         staging = Path(work)

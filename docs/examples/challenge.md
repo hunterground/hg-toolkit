@@ -27,12 +27,15 @@ cd ../web-note-01
 ```text
 web-note-01/
   challenge.yaml
+  .github/workflows/build.yaml
   .gitignore
   private/writeup.md
   private/solve.sh
   services/web/Dockerfile
   services/web/app.py
 ```
+
+`.github/workflows/build.yaml` runs on push to `main`. It pulls the base images this challenge needs, builds, pushes to GHCR, and commits `image.registry` and `image.digest` back with `[skip ci]`. It does not run the solver. Pass `--no-ci` to skip it, or delete `.github/` to remove it.
 
 `challenge.yaml` starts with `spawn: image` and `state: hidden`. The Dockerfile is:
 
@@ -226,13 +229,23 @@ Prints `stopped` and the container name. The `:local` image stays. `hg challenge
 hg challenge verify
 ```
 
-Runs the CI check: strict lint, build, run, solver, then cleanup. Prints `verified`.
+The local gate: strict lint, build, run, solver, then cleanup. Prints `verified`. CI does not run this.
 
 `hg challenge digest` prints the canonical `sha256:` of `challenge.yaml`. That digest is the manifest, separate from `build.fromDigest`.
 
 ## Publish
 
-`hg challenge build` leaves `challenges/web/web-note-01:local`. Log in to Docker Hub with the account that owns the public repository, then publish that image. Staff commands talk to `https://hntr-backend.archonlabs.id`. Set `HG_API_URL` for another host. The password is prompted and is not stored.
+`hg challenge build` leaves `challenges/web/web-note-01:local`. Staff commands talk to `https://hntr-backend.archonlabs.id`. Set `HG_API_URL` for another host. The password is prompted and is not stored.
+
+Push the tree to `main`. The build workflow publishes `ghcr.io/<owner>/<repo>/challenges-web-web-note-01:<version>` and commits the pin. When that run is green:
+
+```sh
+git pull
+hg login --email staff@example.com
+hg challenge push
+```
+
+Publishing challenge by `hg challenge push` will use the valid docker login sesison. It will push the image we build (according to architecture) on local to the Docker Registry. This action will write the manifest, pointing to the correct image on registry. Alternatively, we can push the repo into GitHub and let the GitHub Actions do the build. Once finish successfully, Action will overwrite the manifest so author should do `git pull` to collects the pin commit then do the usual `hg challenge push`.
 
 ```sh
 docker login

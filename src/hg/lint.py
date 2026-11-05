@@ -30,6 +30,9 @@ _TOKEN        = re.compile(r"\{([^{}]+)\}")
 _FLAG_LITERAL = ACCEPTED_RE
 _CONNECTION_TOKENS = frozenset({"url", "host", "port", "user"})
 
+# Scaffolded CI lives here and must not trip the flag-literal scan.
+_SCAN_SKIP_DIRS = frozenset({".git", ".hg", ".hg-harness", ".github"})
+
 # range/debian uid.table pins these: sshd 101, _chrony 103, dnsmasq 104,
 # www-data 33, ctf 65533, and 102 plus 105-149 stay reserved. A scenario
 # manifest must not claim any of them for a dynamic account.
@@ -256,6 +259,8 @@ def _scan_tree(root: Path, errors: list[str]) -> None:
 
     for path in root.rglob("*"):
         if not path.is_file() or path.is_symlink():
+            continue
+        if _SCAN_SKIP_DIRS & set(path.relative_to(root).parts):
             continue
         if "private" in path.relative_to(root).parts:
             continue
