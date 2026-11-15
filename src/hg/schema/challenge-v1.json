@@ -95,7 +95,6 @@
     "scripts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["test"],
       "properties": {
         "test": { "type": "string", "minLength": 1 },
         "build": { "type": "string", "minLength": 1 }

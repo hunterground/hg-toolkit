@@ -1,6 +1,6 @@
 # Author a challenge
 
-This walkthrough builds `web-note-01`, a small web challenge on the `web-flask` base. The service listens on HTTP 5000. `run` writes a dynamic flag to `/app/flag.txt`. The app reads that file from a route a player can request. A handout with a fixed flag is [static-challenge.md](static-challenge.md).
+This walkthrough builds `web-note-01`, a small web challenge on the `web-flask` base. The service listens on HTTP 5000. `run` writes a dynamic flag to `/app/flag.txt`. The app reads that file from a route a player can request. A handout with a fixed flag is [static-challenge.md](static-challenge.md). A tree written by `hg challenge convert` is finished in [convert.md](convert.md).
 
 Scaffold writes the tree outside this repository. The destination must be missing or empty. Run the commands below from a checkout of the toolkit so `../web-note-01` lands beside it.
 

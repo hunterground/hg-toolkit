@@ -122,6 +122,18 @@ class CredentialStore:
         import keyring
         return keyring
 
+    def _drop_file(self, account: str) -> None:
+        """Remove one account from the file fallback after the keychain took it."""
+        data = self._read_file()
+        if account not in data:
+            return
+
+        del data[account]
+        if data:
+            self._write_file(data)
+        elif self._file().exists():
+            self._file().unlink()
+
     def load(self, account: str) -> Secret | None:
         """load the secret/credentials from keyring or file depends on availability"""
         raw: str | None = None
@@ -156,17 +168,6 @@ class CredentialStore:
         data = self._read_file()
         data[account] = json.loads(payload)
         self._write_file(data)
-
-    def _drop_file(self, account: str) -> None:
-        """Remove one account from the file fallback after the keychain took it."""
-        data = self._read_file()
-        if account not in data:
-            return
-        del data[account]
-        if data:
-            self._write_file(data)
-        elif self._file().exists():
-            self._file().unlink()
 
     def delete(self, account: str) -> None:
         """delete secret/credentials from keyring or file"""

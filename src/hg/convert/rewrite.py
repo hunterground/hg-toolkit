@@ -355,7 +355,7 @@ def _fill(context: Path, base: Base) -> list[tuple[str, str]]:
         relative = path.relative_to(context).as_posix()
         if any(part in _SKIP_PARTS for part in Path(relative).parts):
             continue
-        if path.name in _SKIP_NAMES or path.name.lower() in _SOLVER_NAMES or is_flag_file(path):
+        if path.name in _SKIP_NAMES or path.name.lower() in _SOLVER_NAMES | _WRITEUP_NAMES or is_flag_file(path):
             continue
         if entry is not None and path.resolve() == entry.resolve():
             continue
@@ -1036,19 +1036,10 @@ def destination_for(base: Base, source_name: str) -> str:
     return f"/app/{source_name}"
 
 
-def php_major(image: str) -> int | None:
-    family = image.split(":")[0].split("/")[-1]
-    if family != "php":
-        return None
-
-    tag   = image.rpartition(":")[2]
-
-    match = re.match(r"(\d+)", tag)
-    if not match:
-        return None
-    return int(match.group(1))
-
-
+_WRITEUP_NAMES = {
+    "solution.md",
+    "writeup.md",
+}
 _SOLVER_NAMES = {
     "exploit.py",
     "exploit.sh",
@@ -1071,13 +1062,38 @@ _ENTRY_NAMES = ("app.py", "chall.py", "server.py", "main.py")
 _APP_BASES   = {"base/web-flask", "base/web-fastapi"}
 
 
+## Helper Functions ------------------------------------------------------------
+def _build_copy(artifact: str, dest: str) -> str:
+    if dest.endswith("/out"):
+        return f"COPY --from=build {artifact} {dest}"
+    mode = "0644" if dest.endswith(".jar") else "0755"
+    return f"COPY --from=build --chown=ctf:ctf --chmod={mode} {artifact} {dest}"
+
+
+
+def _append_copies(lines: list[str], base: Base, copies: list[tuple[str, str]]) -> None:
+    seen: set[str] = set()
+    for _source, dest in copies:
+        if dest in seen:
+            continue
+        seen.add(dest)
+        image = _image_path(base, dest)
+        if any(char.isspace() for char in dest):
+            lines.append(f"COPY [{json.dumps(dest)}, {json.dumps(image)}]")
+        else:
+            lines.append(f"COPY {dest} {image}")
+
+
+## Main Functions --------------------------------------------------------------
 def rewrite_dockerfile(
     text:       str,
     base:       Base,
     context:    Path,
-    packages:   list[str] | None = None,
-    install:    list[dict] | None = None,
-    entry:      dict | None = None,
+    packages:   list[str]   | None = None,
+    install:    list[dict]  | None = None,
+    entry:      dict        | None = None,
+    build:      dict        | None = None,
+    version:    str         | None = None,
 ) -> tuple[str, list[tuple[str, str]], str | None, list[str]]:
     """
     Return a scaffold Dockerfile, files to place, the flag path, and dropped names.
@@ -1095,7 +1111,22 @@ def rewrite_dockerfile(
     copies    = apply_entry(_fill(context, base), base, entry)
     flag_path = _flag_destination(text, context, base)
     arg_name, arg_image = base.build_args[0]
-    lines = [f"ARG {arg_name}={arg_image}", f"FROM ${{{arg_name}}}"]
+    if version and version != "latest":
+        arg_image = f"{base.name}:{version}"
+    lines = [f"ARG {arg_name}={arg_image}"]
+    if build and build.get("builder") and build.get("build_run"):
+        lines.extend([
+            f"FROM {build['builder']}:latest AS build",
+            "COPY . /work",
+            "WORKDIR /work",
+            f"RUN {build['build_run']}",
+        ])
+    lines.append(f"FROM ${{{arg_name}}}")
+    if build and build.get("builder") and build.get("artifact") and build.get("artifact_dest"):
+        lines.append(_build_copy(build["artifact"], build["artifact_dest"]))
+        if packages:
+            lines.append(f"RUN {_apt_install(packages)}")
+        return "\n".join(lines) + "\n", copies, flag_path, dropped
     if packages:
         lines.append(f"RUN {_apt_install(packages)}")
     needed = {item.get("file") for item in install or [] if item.get("file")}
@@ -1106,15 +1137,3 @@ def rewrite_dockerfile(
     _append_copies(lines, base, later)
     return "\n".join(lines) + "\n", copies, flag_path, dropped
 
-
-def _append_copies(lines: list[str], base: Base, copies: list[tuple[str, str]]) -> None:
-    seen: set[str] = set()
-    for _source, dest in copies:
-        if dest in seen:
-            continue
-        seen.add(dest)
-        image = _image_path(base, dest)
-        if any(char.isspace() for char in dest):
-            lines.append(f"COPY [{json.dumps(dest)}, {json.dumps(image)}]")
-        else:
-            lines.append(f"COPY {dest} {image}")

@@ -1,13 +1,15 @@
 """Turn a repository of challenges into a HunterGround contest."""
 
-from pathlib        import Path
-from hg.catalog     import ID_HINT, ID_RE
-from hg.contest     import contest_type, contest_types
-from hg.convert.batch import convert_batch, require_existing_contest
-from hg.convert.ingest import IGNORE_DIRS, materialize
-from hg.convert.slugs import slug_part
-from hg.convert.state import locate, read_json, remember, run_directory, write_json
-from hg.errors      import ToolError, fail, review
+from datetime           import datetime
+from pathlib            import Path
+from hg.catalog         import ID_HINT, ID_RE
+from hg.contest         import WindowError, contest_type, contest_types, contest_window
+from hg.convert.batch   import convert_batch, require_existing_contest
+from hg.convert.draft   import draft_path, load_draft, save_contest_draft, save_draft
+from hg.convert.ingest  import IGNORE_DIRS, materialize
+from hg.convert.slugs   import slug_part
+from hg.convert.state   import locate, read_json, remember, run_directory, write_json
+from hg.errors          import CommandExit, ToolError, fail, review
 import shutil
 
 
@@ -23,11 +25,16 @@ _DECISION_KEYS = {
 }
 
 
+## Helper Functions ------------------------------------------------------------
 def _ignore(_directory: str, names: list[str]) -> set[str]:
     return {name for name in names if name in IGNORE_DIRS}
 
 
 def _source_name(source: str) -> str:
+    path = Path(source)
+    if path.is_dir():
+        return path.resolve().name or "contest"
+
     text = source.rstrip("/")
     if text.endswith(".git"):
         text = text[:-4]
@@ -51,7 +58,7 @@ def _choose(decision: dict, key: str, flag: object, stored: object, default: obj
     return default
 
 
-def _proposal(decision: dict, stored: dict, *, contest, title, kind, starts_at, ends_at, description, participation, source_name: str) -> tuple[dict, list[dict]]:
+def _proposal(decision: dict, stored: dict, *, contest, title, kind, starts_at, ends_at, description, participation, source_name: str, now: datetime | None = None) -> tuple[dict, list[dict]]:
     unknown = sorted(set(decision) - _DECISION_KEYS)
     if unknown:
         fail(f"decision has unknown keys: {', '.join(unknown)}")
@@ -98,12 +105,29 @@ def _proposal(decision: dict, stored: dict, *, contest, title, kind, starts_at, 
             "choices": list(resolved.allowed),
         })
 
-    missing = [name for name, value in (("startsAt", chosen_start), ("endsAt", chosen_end)) if _blank(value)]
-    if missing:
+    try:
+        chosen_start, chosen_end = contest_window(
+            None if _blank(chosen_start) else str(chosen_start),
+            None if _blank(chosen_end) else str(chosen_end),
+            now = now,
+        )
+        body["startsAt"] = chosen_start
+        body["endsAt"]   = chosen_end
+    except WindowError as exc:
+        body["startsAt"] = exc.starts_at
+        body["endsAt"]   = exc.ends_at
         findings.append({
             "code": "contest-schedule",
-            "message": "a contest needs a start and an end",
-            "fields": missing,
+            "message": str(exc),
+            "startsAt": exc.starts_at,
+            "endsAt": exc.ends_at,
+        })
+    except ToolError as exc:
+        findings.append({
+            "code":     "contest-schedule",
+            "message":  str(exc),
+            "startsAt": "" if _blank(chosen_start) else str(chosen_start),
+            "endsAt":   "" if _blank(chosen_end)   else str(chosen_end),
         })
     return body, findings
 
@@ -120,10 +144,12 @@ def _snapshot(directory: Path, source: str, ref: str | None, subdir: str | None)
     snapshot = directory / "snapshot"
     if snapshot.exists():
         shutil.rmtree(snapshot)
+
     origin = materialize(source, ref, subdir, directory)
     if origin.resolve() == snapshot.resolve():
         _drop_ignored(snapshot)
         return
+
     staged = origin.parent == directory and origin.name in {"clone", "archive"}
     if staged:
         origin.rename(snapshot)
@@ -136,6 +162,7 @@ def _challenge_decisions(decision: dict) -> dict:
     raw = decision.get("challenges") or {}
     if not isinstance(raw, dict):
         fail("decision challenges must be an object")
+
     chosen: dict = {}
     for key, value in raw.items():
         if not isinstance(value, dict):
@@ -144,6 +171,7 @@ def _challenge_decisions(decision: dict) -> dict:
     return chosen
 
 
+## Main Functions ------------------------------------------------------------
 def convert_contest(
     source:         str     | None,
     *,
@@ -165,17 +193,33 @@ def convert_contest(
     ref:            str     | None = None,
     subdir:         str     | None = None,
     with_ci:        bool           = True,
+    resume:         bool           = False,
+    now:            datetime | None = None,
 ) -> tuple[dict, int]:
     """Propose a contest, then convert each challenge into it once the schedule is known."""
+    if source and resume:
+        fail("a source starts a conversion; --resume continues one")
+    if not source and not resume:
+        fail("pass <source> to start, or --resume --id <workspace> to continue")
+
     chosen = decision or {}
+    destination = Path(dest).expanduser().resolve() if dest else None
     if source:
         name = _source_name(source)
         workspace = run_id or contest or slug_part(name)
-        directory = run_directory(workspace, source=source, beside=beside, state=state, contest=True)
+        directory = run_directory(
+            workspace,
+            source  = source,
+            beside  = beside and destination is None,
+            state   = state  if  destination is None else None,
+            contest = True,
+            dest    = destination,
+        )
         if directory.exists():
             if not force:
                 fail(f"run already exists: {directory}", path=str(directory))
             shutil.rmtree(directory)
+
         directory.mkdir(parents=True, exist_ok=True)
         try:
             _snapshot(directory, source, ref, subdir)
@@ -183,31 +227,47 @@ def convert_contest(
             shutil.rmtree(directory, ignore_errors=True)
             raise
         stored = {
-            "id": workspace,
-            "name": name,
-            "origin": source,
-            "author": author or "",
-            "contest": contest or "",
-            "title": title or "",
-            "type": kind or "",
-            "startsAt": starts_at or "",
-            "endsAt": ends_at or "",
-            "description": description or "",
-            "participation": participation or "",
+            "id":            workspace,
+            "name":          name,
+            "origin":        source,
+            "author":        author         or "",
+            "contest":       contest        or "",
+            "title":         title          or "",
+            "type":          kind           or "",
+            "startsAt":      starts_at      or "",
+            "endsAt":        ends_at        or "",
+            "description":   description    or "",
+            "participation": participation  or "",
         }
         write_json(directory / "contest.json", stored)
-        remember(workspace, directory, contest=True)
+        if destination is None:
+            remember(workspace, directory, contest=True)
     else:
         if not run_id:
-            fail("hg contest convert needs a source or --id")
+            fail("hg contest convert --resume needs --id")
+
         workspace = run_id
-        directory = locate(workspace, state=state, contest=True)
+        directory = locate(
+            workspace,
+            state   = state if destination is None else None,
+            contest = True,
+            dest    = destination,
+        )
         if not (directory / "contest.json").is_file() or not (directory / "snapshot").is_dir():
-            fail(f"no contest snapshot for {workspace}", path=str(directory))
+            fail(
+                f"no contest snapshot for {workspace}; start with hg contest convert <source> --contest {workspace}",
+                path=str(directory),
+            )
+
         stored = read_json(directory / "contest.json")
         if author:
             stored["author"] = author
             write_json(directory / "contest.json", stored)
+
+    if decision is None:
+        loaded = load_draft(draft_path(directory))
+        if loaded is not None:
+            chosen = loaded
 
     source_name = str(stored.get("name") or workspace)
     proposed, findings = _proposal(
@@ -221,42 +281,66 @@ def convert_contest(
         description     = description,
         participation   = participation,
         source_name     = source_name,
+        now             = now,
     )
-    destination = Path(dest).expanduser().resolve() if dest else None
+    stored.update({
+        "contest":       proposed["contest"],
+        "title":         proposed["title"],
+        "type":          proposed["type"],
+        "description":   proposed["description"],
+        "participation": proposed["participation"],
+    })
+    stored["startsAt"] = proposed["startsAt"]
+    stored["endsAt"]   = proposed["endsAt"]
+    write_json(directory / "contest.json", stored)
+
     kept = False
     if destination is not None and destination.is_dir() and (destination / "contest.yaml").is_file():
         require_existing_contest(destination, proposed["contest"])
         kept = True
-    if findings and not kept:
+        findings = [item for item in findings if item.get("code") != "contest-schedule"]
+    if findings:
         write_json(directory / "contest-plan.json", proposed)
-        review(findings, id=workspace, contest=proposed["contest"], scope="contest")
+        try:
+            review(findings, id=workspace, contest=proposed["contest"], scope="contest", path=str(directory))
+        except CommandExit as exc:
+            if exc.code == 2:
+                exc.payload["decision"] = str(save_draft(directory, findings))
+            raise
 
     if destination is None:
         fail("hg contest convert needs --dest")
 
     payload, code = convert_batch(
         str(directory / "snapshot"),
-        author      = author or stored.get("author") or None,
-        contest     = proposed["contest"],
-        auto        = auto,
-        dest        = str(destination),
-        title       = proposed["title"],
-        kind        = proposed["type"] or "open",
-        starts_at   = proposed["startsAt"] or None,
-        ends_at     = proposed["endsAt"] or None,
+        author          = author or stored.get("author") or None,
+        contest         = proposed["contest"],
+        auto            = auto,
+        dest            = str(destination),
+        title           = proposed["title"],
+        kind            = proposed["type"]          or "open",
+        starts_at       = proposed["startsAt"]      or None,
+        ends_at         = proposed["endsAt"]        or None,
         description     = proposed["description"],
         participation   = proposed["participation"] or None,
-        beside          = beside,
-        beside_from     = (source or stored.get("origin") or None) if beside else None,
-        state           = state,
-        force           = force,
+        beside          = beside and destination is None,
+        beside_from     = (source or stored.get("origin") or None) if beside and destination is None else None,
+        state           = state if destination is None else None,
+        force           = force if source              else False,
         decisions       = _challenge_decisions(chosen),
         with_ci         = with_ci,
+        contest_run     = workspace,
+        origin          = str(stored.get("origin") or source or ""),
     )
-    payload["id"] = workspace
+
+    reviews = [item for item in payload.get("items") or [] if item.get("status") == "review"]
+    if reviews:
+        payload["decision"] = str(save_contest_draft(directory, [], reviews))
+
+    payload["id"]      = workspace
     payload["contest"] = proposed["contest"]
-    payload["title"] = proposed["title"]
-    payload["type"] = proposed["type"]
+    payload["title"]   = proposed["title"]
+    payload["type"]    = proposed["type"]
     if kept:
         payload["contestKept"] = True
     return payload, code

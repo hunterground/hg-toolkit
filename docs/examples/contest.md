@@ -1,6 +1,6 @@
 # Author a contest
 
-This walkthrough builds `spring-2026`, an `open` weekend contest that contains the challenge from [challenge.md](challenge.md).
+This walkthrough builds `spring-2026`, an `open` weekend contest that contains the challenge from [challenge.md](challenge.md). A contest written by `hg contest convert` is finished in [convert.md](convert.md). That tree stays `visibility: draft` until someone asks to publish.
 
 A contest is one `contest.yaml` plus one directory per challenge. Every immediate child directory that holds a `challenge.yaml` is included. Scaffold writes the tree outside this repository. The destination must be missing or empty.
 

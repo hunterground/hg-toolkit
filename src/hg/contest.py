@@ -11,7 +11,7 @@ platform fields through the table in `schema/contest-types.yaml`.
 """
 
 from dataclasses            import dataclass
-from datetime               import datetime
+from datetime               import datetime, timedelta, timezone
 from importlib.resources    import files
 from pathlib                import Path
 from typing                 import Any
@@ -22,6 +22,7 @@ from hg.ci                  import write_contest_ci
 from hg.digest              import manifest_digest
 from hg.errors              import ToolError
 from hg.lint                import lint_challenge, load_manifest
+from hg.convert.state       import convert_workspace_only
 from hg.scaffold            import GITIGNORE, ensure_new_dir
 import yaml
 import json
@@ -42,6 +43,7 @@ Each subdirectory with a `challenge.yaml` is a contest challenge.
 def _load_schema() -> dict:
     raw = (files("hg") / "schema" / "contest-v1.json").read_text(encoding="utf-8")
     return json.loads(raw)
+
 
 def _load_type_table() -> dict:
     raw = (files("hg") / "schema" / "contest-types.yaml").read_text(encoding="utf-8")
@@ -64,7 +66,7 @@ class ContestType:
 
 def _schema_errors(data: dict) -> list[str]:
     errors: list[str] = []
-    found: list[ValidationError] = sorted(
+    found:  list[ValidationError] = sorted(
         _VALIDATOR.iter_errors(data),
         key=lambda err: [str(part) for part in err.path],
     )
@@ -72,6 +74,7 @@ def _schema_errors(data: dict) -> list[str]:
         loc = ".".join(str(part) for part in err.path) or "file"
         errors.append(f"{loc}: {err.message}")
     return errors
+
 
 def contest_types() -> list[str]:
     """
@@ -81,6 +84,7 @@ def contest_types() -> list[str]:
     completable without touching code.
     """
     return sorted(str(name) for name in _TYPES)
+
 
 def contest_type(name: str) -> ContestType:
     """Resolve a manifest type to platform fields and allowed participation."""
@@ -106,6 +110,7 @@ def contest_type(name: str) -> ContestType:
         allowed = tuple(str(item) for item in participations),
     )
 
+
 def contest_root(path: Path | None) -> Path:
     start = (path or Path.cwd()).resolve()
     if start.is_file() and start.name == CONTEST_NAME:
@@ -115,6 +120,7 @@ def contest_root(path: Path | None) -> Path:
     if manifest.is_file():
         return start
     raise ToolError(f"no {CONTEST_NAME} in {start}")
+
 
 def load_contest(root: Path) -> dict:
     path = root / CONTEST_NAME
@@ -126,6 +132,7 @@ def load_contest(root: Path) -> dict:
     if not isinstance(data, dict):
         raise ToolError(f"{CONTEST_NAME} must be a mapping")
     return data
+
 
 def contest_slug(root: Path) -> str:
     metadata = load_contest(root).get("metadata")
@@ -157,6 +164,7 @@ def _discovered(root: Path) -> list[str]:
             found.append(child.name)
     return found
 
+
 def _challenge_slug(root: Path) -> str:
     metadata = load_manifest(root).get("metadata")
     if not isinstance(metadata, dict):
@@ -167,12 +175,14 @@ def _challenge_slug(root: Path) -> str:
         raise ToolError(f"{root / 'challenge.yaml'} metadata.id is required")
     return slug
 
+
 def _challenge_value(root: Path) -> int:
     metadata = load_manifest(root).get("metadata")
     value = metadata.get("value") if isinstance(metadata, dict) else None
     if not isinstance(value, int) or isinstance(value, bool):
         return 0
     return value
+
 
 def discover_challenges(root: Path) -> list[Entry]:
     """Resolve every contest challenge in sortOrder, with points and state."""
@@ -234,6 +244,56 @@ def discover_challenges(root: Path) -> list[Entry]:
 
 
 ## Type and body -----------------------------------------------------------------------------------
+def _stamp(value: datetime) -> str:
+    """RFC 3339 with second precision. UTC is Z."""
+    text = value.replace(microsecond=0).isoformat()
+    if text.endswith("+00:00"):
+        return text[:-6] + "Z"
+    return text
+
+
+class WindowError(ToolError):
+    """A contest window that parsed, but the end is not after the start."""
+
+    def __init__(self, message: str, starts_at: str, ends_at: str):
+        super().__init__(message)
+        self.starts_at = starts_at
+        self.ends_at = ends_at
+
+
+def contest_window(
+    starts_at:  str      | None,
+    ends_at:    str      | None,
+    *,
+    now:        datetime | None = None,
+) -> tuple[str, str]:
+    """
+    Fill a missing start with tomorrow 00:00 local, and a missing end with seven days later.
+    An explicit value must be RFC 3339. The end must be after the start.
+    """
+    moment = now or datetime.now().astimezone()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+
+    if starts_at is None or starts_at == "":
+        start = (moment + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        starts_at = _stamp(start)
+    else:
+        start = _rfc3339(starts_at, "startsAt")
+        starts_at = starts_at.strip()
+
+    if ends_at is None or ends_at == "":
+        end = start + timedelta(days=7)
+        ends_at = _stamp(end)
+    else:
+        end = _rfc3339(ends_at, "endsAt")
+        ends_at = ends_at.strip()
+
+    if not end > start:
+        raise WindowError("endsAt must be after startsAt", starts_at, ends_at)
+    return starts_at, ends_at
+
+
 def _rfc3339(value: str, field: str) -> datetime:
     text = value.strip()
     if text.endswith("Z"):
@@ -247,6 +307,7 @@ def _rfc3339(value: str, field: str) -> datetime:
     if parsed.tzinfo is None:
         raise ToolError(f"{field} must be RFC3339")
     return parsed
+
 
 def resolve_participation(manifest: dict) -> tuple[str, ContestType]:
     """Apply the type table and the metadata override to pick participation."""
@@ -262,6 +323,7 @@ def resolve_participation(manifest: dict) -> tuple[str, ContestType]:
             f"contest type {kind.name!r} does not allow participation {requested!r} (allowed: {allowed})"
         )
     return requested, kind
+
 
 def contest_body(manifest: dict, *, publish: bool = False) -> dict:
     """Map the contest manifest onto the platform contest record."""
@@ -326,11 +388,13 @@ def lint_contest(root: Path, *, strict: bool = False) -> list[str]:
             errors.append(f"{entry.path}: {message}")
     return errors
 
+
 def require_lint(root: Path, *, strict: bool = False) -> dict:
     errors = lint_contest(root, strict=strict)
     if errors:
         raise ToolError("\n".join(errors))
     return load_contest(root)
+
 
 def digest_contest(path: Path | None) -> str:
     root = contest_root(path)
@@ -371,6 +435,7 @@ def _contest_manifest(
         },
     }
 
+
 def create_contest_tree(
     contest_id:     str,
     dest:           Path,
@@ -383,6 +448,7 @@ def create_contest_tree(
     rules:          str        = "",
     participation:  str | None = None,
     with_ci:        bool       = True,
+    allow_convert_workspace: bool = False,
 ) -> Path:
     if not ID_RE.fullmatch(contest_id):
         raise ToolError(
@@ -412,7 +478,8 @@ def create_contest_tree(
     )
 
     dest = dest.expanduser().resolve()
-    ensure_new_dir(dest)
+    if not (allow_convert_workspace and convert_workspace_only(dest)):
+        ensure_new_dir(dest)
     dest.mkdir(parents=True, exist_ok=True)
     (dest / CONTEST_NAME).write_text(
         yaml.safe_dump(

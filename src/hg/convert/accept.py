@@ -15,7 +15,13 @@ def accept(
 ) -> dict:
     plan     = read_json(directory / "plan.json")
     snapshot = directory / "snapshot"
-    accepted = check_decision(decision or {}, plan, snapshot, env=env, platform_lookup=platform_lookup)
+    incoming = dict(decision or {})
+    stored_path = directory / "decision.json"
+    if stored_path.is_file():
+        incoming = {**read_json(stored_path), **incoming}
+
+    accepted = check_decision(incoming, plan, snapshot, env=env, platform_lookup=platform_lookup)
+    write_json(stored_path, incoming)
     record_slug(
         accepted["slug"],
         contest   = accepted["contest"] or None,

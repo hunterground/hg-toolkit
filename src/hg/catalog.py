@@ -26,6 +26,27 @@ CATEGORIES = frozenset(
     {"web", "reversing", "pwn", "forensic", "crypto", "osint", "mobile", "blockchain"}
 )
 
+# Source group directories that mean a platform category. misc does not.
+CATEGORY_FOLDERS = {
+    "web":          "web",
+    "crypto":       "crypto",
+    "pwn":          "pwn",
+    "osint":        "osint",
+    "mobile":       "mobile",
+    "blockchain":   "blockchain",
+    "foren":        "forensic",
+    "forensic":     "forensic",
+    "forensics":    "forensic",
+    "rev":          "reversing",
+    "re":           "reversing",
+    "reversing":    "reversing",
+}
+
+
+def category_from_folder(name: str) -> str:
+    """The platform category for a source group directory, or an empty string."""
+    return CATEGORY_FOLDERS.get(name.strip().lower(), "")
+
 
 ## Definitions -----------------------------------------------------------------
 @dataclass(frozen=True)
@@ -60,6 +81,7 @@ class Base:
     build_args:     tuple[tuple[str, str], ...] = ()
     extra_inspect:  tuple[str, ...]        = ()
     placement:            str       | None = None
+    versions:       tuple[str, ...]        = ()
 
     @property
     def entry_port(self) -> str:
@@ -115,6 +137,7 @@ def _base(
     extra_inspect:      tuple[str, ...]    = (),
     extra_build_args:   tuple[tuple[str, str], ...] = (),
     placement:                str   | None = None,
+    versions:           tuple[str, ...]    = (),
 ) -> Base:
     """Create the entry for base image."""
     image = f"{name}:latest"
@@ -142,6 +165,7 @@ def _base(
         build_args      = build_args,
         extra_inspect   = extra_inspect,
         placement       = placement,
+        versions        = versions,
     )
 
 
@@ -167,6 +191,10 @@ def _tcp(name: str, **kwargs) -> Base:
     )
 
 
+# Releases a PHP base may be pinned to. :latest stays the image hg bases pull fetches.
+PHP_VERSIONS = ("8.4", "8.3", "8.2", "8.1", "7.4", "7.2", "7.1", "7.0", "5.6")
+
+
 BASES: tuple[Base, ...] = (
     _http("base/web-nginx",         80,
         description = "Static files served by nginx from /app/html. Use it for HTML and JS with no backend (e.g. PHP).",
@@ -176,10 +204,12 @@ BASES: tuple[Base, ...] = (
     _http("base/web-php-nginx",     80,
         description = "PHP-FPM behind nginx. App files go in /app/html. Use it to run PHP web apps/services with nginx.",
         template    = "web-php-nginx",
+        versions    = PHP_VERSIONS,
     ),
     _http("base/web-php-apache",    80,
         description = "PHP on Apache. App files go in /app/html. Use it to run PHP web apps/services with Apache HTTPD.",
         template    = "web-php-apache",
+        versions    = PHP_VERSIONS,
     ),
     _http("base/web-flask",       5000,
         description = "A Flask app loaded as /app/app.py on port 5000. Use it to run Flask web apps/services.",
@@ -306,6 +336,7 @@ BASES: tuple[Base, ...] = (
     _http("base/php",    8080,
         description = "A PHP runtime on port 8080. Runtime only without service handler (e.g. socat)",
         template    = "php",
+        versions    = PHP_VERSIONS,
     ),
     _base("base/eth",
         description = "An Ethereum chain. HTTP is on port 8080 and RPC is on port 8545. The flag is /flag.",

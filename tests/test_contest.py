@@ -5,9 +5,12 @@
 
 from pathlib        import Path
 from hg.api         import Client
+from datetime       import datetime, timedelta, timezone
 from hg.contest     import (
     contest_body,
     contest_root,
+    WindowError,
+    contest_window,
     create_contest_tree,
     digest_contest,
     discover_challenges,
@@ -482,3 +485,30 @@ def test_add_manifest_challenges_links_every_entry(tmp_path):
     script = Script(lambda method, path, payload: _ok({"id": "id-" + path.rsplit("/", 1)[-1]}))
     linked = add_manifest_challenges(_client(script), "spring-2026", root)
     assert [item["challenge"] for item in linked] == ["crypto-rsa-01", "web-xss-01"]
+
+
+def test_contest_window_defaults_to_tomorrow_and_seven_days():
+    now = datetime(2026, 11, 8, 2, 34, tzinfo=timezone(timedelta(hours=7)))
+    start, end = contest_window(None, None, now=now)
+    assert start == "2026-11-09T00:00:00+07:00"
+    assert end == "2026-11-16T00:00:00+07:00"
+
+    utc = datetime(2026, 11, 8, 18, tzinfo=timezone.utc)
+    start, end = contest_window("", "", now=utc)
+    assert start == "2026-11-09T00:00:00Z"
+    assert end == "2026-11-16T00:00:00Z"
+
+    start, end = contest_window("2026-04-01T00:00:00Z", None, now=utc)
+    assert start == "2026-04-01T00:00:00Z"
+    assert end == "2026-04-08T00:00:00Z"
+
+    start, end = contest_window(None, "2026-12-01T00:00:00Z", now=utc)
+    assert start == "2026-11-09T00:00:00Z"
+    assert end == "2026-12-01T00:00:00Z"
+
+    with pytest.raises(WindowError, match="endsAt must be after startsAt"):
+        contest_window("2026-04-03T00:00:00Z", "2026-04-01T00:00:00Z", now=utc)
+    with pytest.raises(WindowError, match="endsAt must be after startsAt"):
+        contest_window("2026-04-01T00:00:00Z", "2026-04-01T00:00:00Z", now=utc)
+    with pytest.raises(ToolError, match="startsAt must be RFC3339"):
+        contest_window("tomorrow", "2026-04-08T00:00:00Z", now=utc)

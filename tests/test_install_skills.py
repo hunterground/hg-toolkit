@@ -26,8 +26,11 @@ def _project(tmp_path: Path) -> Path:
     return project
 
 
-def test_install_links_cursor_and_all(tmp_path: Path):
+def test_install_links_cursor_and_all(tmp_path: Path, monkeypatch):
     project = _project(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
     install = _installer().main
     assert install(["--project", str(project), "--tool", "cursor"]) == 0
     link = project / ".cursor" / "skills" / "hg-challenge"
@@ -44,3 +47,20 @@ def test_install_links_cursor_and_all(tmp_path: Path):
             installed = project / folder / name
             assert installed.is_symlink()
             assert installed.resolve() == (project / "skills" / name).resolve()
+    for name in NAMES:
+        installed = home / ".config" / "opencode" / "skills" / name
+        assert installed.is_symlink()
+        assert installed.resolve() == (project / "skills" / name).resolve()
+
+
+def test_install_opencode_uses_user_config(tmp_path: Path, monkeypatch):
+    project = _project(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    install = _installer().main
+    assert install(["--project", str(project), "--tool", "opencode", "--scope", "project"]) == 0
+    link = home / ".config" / "opencode" / "skills" / "hg-challenge"
+    assert link.is_symlink()
+    assert link.resolve() == (project / "skills" / "hg-challenge").resolve()
+    assert not (project / ".config").exists()

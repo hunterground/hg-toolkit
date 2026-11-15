@@ -1,11 +1,11 @@
 ---
 name: hg-contest-convert
-description: Convert a repository of CTF challenges into a HunterGround contest with hg contest convert. Use when the user asks to convert a directory, archive, or repository of many challenges into a contest.
+description: Convert a repository of challenges with hg contest convert. Answer a contest-scope exit 2. When the destination has AGENTS.md, stop and let that file continue. Leave visibility draft.
 ---
 
-# Convert a repository into a contest
+# Convert one contest
 
-This skill is part of the harness. Drive `hg contest convert` from a shell. It proposes the contest, then converts each challenge with the same rules as `hg challenge convert`, and prints one JSON object. Do not edit `contest.yaml`, `challenge.yaml`, or a Dockerfile. Do not stop after the first challenge that needs review.
+Infer the source, contest id, author, and destination from what the user supplied. Ask for any of those that are missing. Do not invent an author or a destination. Pass `--starts-at` and `--ends-at` only when the user supplied them. A missing start is tomorrow at 00:00 in the local timezone, and a missing end is seven days after the start.
 
 Install once from the hg-toolkit repository:
 
@@ -13,44 +13,34 @@ Install once from the hg-toolkit repository:
 pip install -e .
 ```
 
-The walkthrough is `docs/examples/convert.md`.
-
-## Convert
-
 ```sh
-hg contest convert <source> --contest <contest> --author "<name>" --auto \
-  --dest <path> --starts-at 2026-04-01T00:00:00Z --ends-at 2026-04-03T00:00:00Z
+hg contest convert <source> --contest <contest> --author "<name>" --auto --dest <path>
 ```
 
-`<source>` is a local directory, a git URL, or a tar or zip archive. `--ref` and `--subdir` apply to a git source. `--contest` defaults to the slug of the repository or directory name. `--title` defaults to that id and `--type` defaults to `open`.
+`<source>` is a local directory, a git URL, or a tar or zip archive. `.` is the current directory. `--contest` defaults to the slug of that directory's name. A source starts the conversion. The command prints one JSON object.
 
-`--dest` is the contest directory outside the source. A missing start or end is a `contest-schedule` finding. The command then exits 2, does not create `<dest>`, and does not convert challenges. `--auto` does not invent the schedule. Write a decision file and resume. This does not clone the source again:
+With `--dest`, the repository snapshot is `<dest>/.hg/convert/snapshot` and each challenge snapshot is `<dest>/<id>/.hg/convert/snapshot`. One `decision.draft.json` in the contest workspace holds contest keys and `challenges` keyed by run id. A challenge that is already accepted stays accepted when its key is omitted. Five resumes is the bound for each challenge. The same finding code on the next resume ends that challenge. Report it and continue with the others.
+
+## Exit 2
+
+`scope: contest` means the window is not valid and no challenge was converted. Set `startsAt` and `endsAt` so the end is after the start, then resume. `scope: challenges` means at least one challenge needs review and none failed. For each review item, apply the `hg-convert` rules to that item's findings:
+
+- `choose` or `map`: set the finding's `key` under `challenges.<id>`. A `choose` value must be one of `choices`. Use `suggestions` and do not invent a base, a package, or a digest.
+- `stop`: report the finding and leave that challenge out.
+- `note`: do not answer it.
+
+A blank `""` or `null` is not an answer. Resume reads the draft when `--decision` is omitted. It does not clone the source again.
 
 ```sh
-hg contest convert --id <contest> --decision <file> --dest <path> --auto
+hg contest convert --resume --id <contest> --dest <path> --auto
 ```
 
-The decision may set `contest`, `title`, `type`, `startsAt`, `endsAt`, `description`, `participation`, and `challenges`. `challenges` is an object keyed by run id. Each value uses the same keys as a challenge decision file, including `entry`, `install`, `flag`, `player`, and `sidecars`. A contest id must match the platform id rule. A type must be one the contest table allows.
+## Exit 1
 
-The workspace is `~/.local/state/hg/convert/contests/<id>/`. It holds the snapshot and the contest plan. It is not the contest to author. `--beside` stores it at `<parent>/.hg/convert/contests/<id>/`, and each challenge workspace beside the same source.
+Resume once when the JSON says the command or a decision value is invalid. Stop a challenge whose finding is `stop`. Do not retry an item with a weaker decision. Later challenges still run.
 
-Discovery of the challenges:
+## After the command
 
-- A child that only contains further challenge directories is expanded, so `category/challenge` is one item per challenge.
-- A child with handout files and no Dockerfile or compose file is a `static` item. It is not dropped.
-- A child that already has `challenge.yaml` is `ready`. It is not ingested again.
+`scope: contest` is answered here, because no contest tree exists yet.
 
-Each ok or ready tree is copied to `<dest>/<id>/` when that child is missing, and `spec.challenges` records `path` and the next `sortOrder`. `contest.yaml` is a draft. A review or error item is left out of the contest.
-
-The JSON `items` list reports `ok`, `ready`, `review`, or `error`.
-
-- Exit `0`: every item is `ok` or `ready`. Continue with the hg-contest skill.
-- Exit `2` with `"scope": "contest"`: the contest decision is incomplete. No challenge was converted. Branch on `findings[].code`.
-- Exit `2` with `"scope": "challenges"`: at least one item is `review` and none is `error`. The other items are already in the contest.
-- Exit `1`: stop. Do not retry an item that failed.
-
-Argparse usage errors also exit 2 and write text to stderr with no JSON. Read `scope` only when stdout is a JSON object.
-
-After a challenge review, use the hg-convert skill on that item. Resume it with `hg challenge convert --id <id> --decision <file> --dest <path>`. Do not ingest the source again. An item whose findings include `alpine-packages` is one of those. The Alpine packages section of hg-convert chooses the Debian names. `unpinned-sidecar` waits for `name@sha256:<64 hex>`. `boot-failed` after `run` is resumed the same way, by revising `install` and `entry` for the failing service.
-
-After the trees are accepted, prove each one with the hg-convert skill (`lint`, `build`, `run`) and then lint and deploy the contest with the hg-contest skill. `run` does not mount sidecar `init` files.
+When the destination has `AGENTS.md`, stop. That file continues each challenge. The snapshots stay until `hg contest convert --release --id <contest> --dest <path>`. Leave `spec.visibility: draft`.

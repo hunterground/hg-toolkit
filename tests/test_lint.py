@@ -190,7 +190,9 @@ def test_lint_rejects_a_private_context(tmp_path):
 def test_lint_rejects_a_missing_writeup(tmp_path):
     root = _scaffold(tmp_path)
     (root / "private" / "writeup.md").unlink()
-    errors = lint_challenge(root)
+    assert lint_challenge(root) == []
+
+    errors = lint_challenge(root, strict=True)
     assert any("writeup.md" in error for error in errors)
 
 

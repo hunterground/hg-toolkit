@@ -34,29 +34,6 @@ def _hash_tree(root: Path) -> str:
     return digest.hexdigest()
 
 
-def candidates(snapshot: Path) -> list[dict]:
-    found: list[dict] = []
-    directories = [snapshot, *sorted(path for path in snapshot.rglob("*") if path.is_dir())]
-    for directory in directories:
-        if any(part in IGNORE_DIRS for part in directory.relative_to(snapshot).parts):
-            continue
-
-        names = {path.name for path in directory.iterdir() if path.is_file()}
-        hits  = [name for name in CANDIDATE_FILES if name in names]
-        if not hits:
-            continue
-
-        relative = directory.relative_to(snapshot).as_posix()
-        found.append(
-            {
-                "id": "root" if relative == "." else relative,
-                "path": relative if relative != "." else ".",
-                "files": hits,
-            }
-        )
-    return found
-
-
 def _contained(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
@@ -104,8 +81,8 @@ def _extract_zip(archive: zipfile.ZipFile, destination: Path) -> None:
             _member_path(destination, name).mkdir(parents=True, exist_ok=True)
             continue
 
-        target = _member_path(destination, name)
-        mode = info.external_attr >> 16
+        target  = _member_path(destination, name)
+        mode    = info.external_attr >> 16
         payload = archive.read(info)
         if stat.S_ISLNK(mode):
             linkname = payload.decode("utf-8", "surrogateescape")
@@ -152,6 +129,7 @@ def _extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
             if member.issym():
                 target.symlink_to(member.linkname)
                 continue
+
             source = _member_path(destination, member.linkname or "")
             if not source.is_file():
                 fail(f"archive link target is missing: {member.linkname}")
@@ -181,7 +159,7 @@ def _take_subdir(destination: Path, subdir: str) -> None:
     if not parts or ".." in parts:
         fail(f"subdir {subdir} escapes the clone")
 
-    root = destination.resolve()
+    root  = destination.resolve()
     inner = root.joinpath(*parts).resolve()
     try:
         inner.relative_to(root)
@@ -212,6 +190,30 @@ def _archive(source: Path, destination: Path) -> None:
     fail(f"not a tar or zip archive: {source}")
 
 
+## Main Functions ------------------------------------------------------------
+def candidates(snapshot: Path) -> list[dict]:
+    found: list[dict] = []
+    directories = [snapshot, *sorted(path for path in snapshot.rglob("*") if path.is_dir())]
+    for directory in directories:
+        if any(part in IGNORE_DIRS for part in directory.relative_to(snapshot).parts):
+            continue
+
+        names = {path.name for path in directory.iterdir() if path.is_file()}
+        hits  = [name for name in CANDIDATE_FILES if name in names]
+        if not hits:
+            continue
+
+        relative = directory.relative_to(snapshot).as_posix()
+        found.append(
+            {
+                "id": "root" if relative == "." else relative,
+                "path": relative if relative != "." else ".",
+                "files": hits,
+            }
+        )
+    return found
+
+
 def materialize(source: str, ref: str | None, subdir: str | None, work: Path) -> Path:
     local = Path(source).expanduser()
     if local.exists():
@@ -236,24 +238,28 @@ def materialize(source: str, ref: str | None, subdir: str | None, work: Path) ->
 
 
 def ingest(
-    source:     str,
-    run_id:     str,
+    source:         str,
+    run_id:         str,
     *,
-    contest:    str     | None = None,
-    author:     str     | None = None,
-    ref:        str     | None = None,
-    subdir:     str     | None = None,
-    beside:     bool           = False,
-    beside_from: str    | None = None,
-    state:      str     | None = None,
-    force:      bool           = False,
-    env:        dict    | None = None,
+    contest:        str         | None = None,
+    author:         str         | None = None,
+    ref:            str         | None = None,
+    subdir:         str         | None = None,
+    beside:         bool               = False,
+    beside_from:    str         | None = None,
+    state:          str         | None = None,
+    dest:           str  | Path | None = None,
+    origin:         str         | None = None,
+    force:          bool               = False,
+    env:            dict        | None = None,
+    contest_run:    str         | None = None,
 ) -> dict:
     directory = run_directory(
         run_id,
         source = beside_from or source,
         beside = beside,
         state  = state,
+        dest   = dest,
         env    = env,
     )
     if directory.exists():
@@ -263,12 +269,13 @@ def ingest(
     directory.mkdir(parents=True, exist_ok=True)
 
     try:
-        origin   = materialize(source, ref, subdir, directory)
+        staged   = materialize(source, ref, subdir, directory)
         snapshot = directory / "snapshot"
-        shutil.copytree(origin, snapshot, ignore=_ignore, dirs_exist_ok=True)
+        shutil.copytree(staged, snapshot, ignore=_ignore, dirs_exist_ok=True)
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
         raise
+
     files = [path.relative_to(snapshot).as_posix() for path in snapshot.rglob("*") if path.is_file()]
     if any(path.startswith(".git/") or path == ".git" for path in files):
         fail("snapshot copied a .git directory")
@@ -280,11 +287,15 @@ def ingest(
         "files":        files,
         "hash":         _hash_tree(snapshot),
         "id":           run_id,
-        "origin":       source,
+        "origin":       origin or source,
         "snapshot":     str(snapshot),
     }
+    if contest_run:
+        report["contestRun"] = contest_run
+
     write_json(directory / "ingest.json", report)
-    remember(run_id, directory, env)
+    if not dest:
+        remember(run_id, directory, env)
     return {"status": "ok", "id": run_id, "path": str(directory), "candidates": report["candidates"], "hash": report["hash"]}
 
 

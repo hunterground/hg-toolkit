@@ -1,6 +1,6 @@
 # Author a static challenge
 
-This walkthrough builds `forensic-note-01`, a handout challenge. Players download one file and submit the flag written in that file. There is no container, no base image, and no generated flag. `spec.flags[].content` is the string the platform accepts.
+This walkthrough builds `forensic-note-01`, a handout challenge. Players download one file and submit the flag written in that file. There is no container, no base image, and no generated flag. `spec.flags[].content` is the string the platform accepts. A static tree written by `hg challenge convert` is finished in [convert.md](convert.md).
 
 Python 3.11 or newer. This challenge does not need Docker.
 

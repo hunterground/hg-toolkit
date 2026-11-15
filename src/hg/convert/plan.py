@@ -1,7 +1,10 @@
 """Heuristic conversion plan. It proposes a base and a slug; it does not write the tree."""
 
 from pathlib                import Path
-from hg.catalog             import BY_NAME, Base
+from typing                 import NamedTuple
+from hg.catalog             import BY_NAME, CATEGORIES, Base, category_from_folder
+from hg.convert.builder     import resolve_toolchain
+from hg.convert.finding     import annotate
 from hg.errors              import review
 from hg.convert.inventory   import build_contexts, detect_install, inspect
 from hg.convert.rewrite     import (
@@ -12,10 +15,10 @@ from hg.convert.rewrite     import (
     inspect_apk,
     literal_in_source,
     logical_lines,
-    php_major,
     placeholder_in,
     rewrite_dockerfile,
 )
+from hg.convert.runtime     import resolve_php_version
 from hg.flags               import accepted, canonical
 from hg.convert.slugs       import default_platform_lookup, load_library, next_free, propose_slug
 from hg.convert.state       import read_json, write_json
@@ -34,6 +37,10 @@ SOLVER_NAMES = {
     "solver.py",
     "solver.sh",
 }
+WRITEUP_NAMES = {
+    "solution.md",
+    "writeup.md",
+}
 DEPENDENCY_FILES = {
     "Gemfile",
     "composer.json",
@@ -45,19 +52,16 @@ DEPENDENCY_FILES = {
 }
 
 
+class BaseHit(NamedTuple):
+    base:     Base
+    evidence: tuple[tuple[str, str], ...]
+
+
 ## Helper Functions ------------------------------------------------------------
 def _read(path: Path) -> str:
     if not path.is_file() or path.stat().st_size > TEXT_LIMIT:
         return ""
     return path.read_text(encoding="utf-8", errors="ignore")
-
-
-def _tree_text(root: Path) -> str:
-    parts: list[str] = []
-    for path in root.rglob("*"):
-        if path.is_file() and path.suffix.lower() in {".py", ".js", ".rb", ".php", ".json", ".txt", ".toml", ".yml", ".yaml", ".md"}:
-            parts.append(_read(path))
-    return "\n".join(parts)
 
 
 def _last_from(dockerfile: str) -> str:
@@ -75,11 +79,23 @@ def _last_from(dockerfile: str) -> str:
     return images[-1] if images else ""
 
 
-def _solver(context: Path) -> Path | None:
+def _named(context: Path, names: set[str]) -> Path | None:
     for path in context.rglob("*"):
-        if path.is_file() and path.name.lower() in SOLVER_NAMES:
+        if path.is_file() and path.name.lower() in names:
             return path
     return None
+
+
+def _solver(context: Path) -> Path | None:
+    return _named(context, SOLVER_NAMES)
+
+
+def _writeup(context: Path) -> Path | None:
+    return _named(context, WRITEUP_NAMES)
+
+
+def _rel(context: Path, path: Path | None) -> str:
+    return path.relative_to(context).as_posix() if path else ""
 
 
 def _compose(context: Path) -> dict | None:
@@ -91,17 +107,49 @@ def _compose(context: Path) -> dict | None:
     return None
 
 
+def _category(ingest: dict, proposed: str) -> str:
+    """A catalog category wins. Otherwise use the source group directory."""
+    if proposed in CATEGORIES:
+        return proposed
+    origin = ingest.get("origin") or ""
+    if not isinstance(origin, str) or not origin:
+        return ""
+    return category_from_folder(Path(origin).parent.name)
+
+
+def _apply_php_version(findings: list[dict], context: Path, upstream: str, base: Base | None, service: str = "") -> tuple[str, bool]:
+    """Record the PHP tag decision. The bool is true when version is still open."""
+    if base is None:
+        return "", False
+
+    decided = resolve_php_version(context, upstream, base, service=service)
+    for item in decided["findings"]:
+        extra = {key: value for key, value in item.items() if key not in {"code", "message"}}
+        findings.append(_finding(item["code"], item["message"], **extra))
+    return decided["version"], decided["open"]
+
+
 def _finding(code: str, message: str, **extra) -> dict:
     item = {"code": code, "message": message}
     item.update(extra)
-    return item
+    return annotate(item)
 
 
-def _base_choices(bases: list[Base]) -> dict:
-    """Legal base names, plus the description of each one."""
+def _prepare(findings: list) -> None:
+    for item in findings:
+        if isinstance(item, dict):
+            annotate(item)
+
+
+def _base_choices(hits: list[BaseHit]) -> dict:
+    """Legal base names, the description of each one, and the file that matched it."""
     return {
-        "choices":       [base.name for base in bases],
-        "descriptions":  {base.name: base.description for base in bases},
+        "choices":       [hit.base.name for hit in hits],
+        "descriptions":  {hit.base.name: hit.base.description for hit in hits},
+        "evidence":      {
+            hit.base.name: [{"kind": kind, "file": path} for kind, path in hit.evidence]
+            for hit in hits
+        },
     }
 
 
@@ -147,11 +195,7 @@ def _identity(
     platform_lookup,
     env:        dict | None,
 ) -> dict:
-    """Slug, solver, and platform findings shared by every kind."""
-    solver = _solver(context)
-    if solver is None:
-        findings.append(_finding("missing-solver", "no solver was found; accept one with solver set to stub"))
-
+    """Slug, solver, writeup, and platform findings shared by every kind."""
     contest = ingest.get("contest") or None
     slug, truncated = propose_slug(ingest["id"], contest)
     if truncated:
@@ -169,11 +213,13 @@ def _identity(
         "contest":  contest or "",
         "platform": platform,
         "slug":     slug,
-        "solver":   str(solver.relative_to(context)) if solver else "",
+        "solver":   _rel(context, _solver(context)),
+        "writeup":  _rel(context, _writeup(context)),
     }
 
 
 def _write(directory: Path, plan: dict, findings: list[dict]) -> dict:
+    _prepare(findings)
     write_json(directory / "plan.json", plan)
     if findings:
         review(findings, id=plan["id"], slug=plan.get("slug") or plan["id"], plan=str(directory / "plan.json"))
@@ -215,16 +261,34 @@ def _static_plan(directory, ingest, snapshot, surveyed, findings, platform_looku
             content = converted
 
     identity = _identity(ingest, snapshot, findings, platform_lookup=platform_lookup, env=env)
+    choices = surveyed.get("handout_choices") or []
+    if choices:
+        findings.append(_finding(
+            "handout",
+            "several directories could be the player handout",
+            choices=choices,
+        ))
+    category = _category(ingest, "")
+    if not category:
+        findings.append(_finding(
+            "category",
+            "category could not be inferred for this static challenge",
+            choices=sorted(CATEGORIES),
+        ))
     plan = {
         "author":       ingest.get("author", ""),
         "base":         "",
-        "category":     "web",
+        "build_dir":    surveyed.get("build_dir",      ""),
+        "build_inputs": surveyed.get("build_inputs",   []),
+        "build_scripts": surveyed.get("build_scripts", []),
+        "category":     category,
         "contest":      identity["contest"],
         "description":  _description(snapshot, ingest),
         "findings":     findings,
         "flag":         {"path": "", "type": "static", "service": "", "content": content},
         "flag_path":    "",
-        "handouts":     surveyed.get("handouts", []),
+        "handout_sets": surveyed.get("handout_sets", {}),
+        "handouts":     surveyed.get("handouts",     []),
         "id":           ingest["id"],
         "kind":         "static",
         "origin":       ingest.get("origin", ""),
@@ -232,6 +296,7 @@ def _static_plan(directory, ingest, snapshot, surveyed, findings, platform_looku
         "slug":         identity["slug"],
         "solver":       identity["solver"],
         "title":        _title(ingest["id"]),
+        "writeup":      identity["writeup"],
     }
     return _write(directory, plan, findings)
 
@@ -260,17 +325,24 @@ def _graph_plan(directory, ingest, snapshot, context, candidate, candidates, sur
 
         member_context = context / service["context"] if service["context"] not in {"", "."} else context
         dockerfile     = _read(member_context / "Dockerfile")
-        bases          = select_bases(member_context, dockerfile) if dockerfile else []
-        if not bases:
-            findings.append(_finding("no-base", f"no catalog base matches {service['upstream'] or service['name']}"))
+        hits           = select_bases(member_context, dockerfile) if dockerfile else []
+        bases          = [hit.base for hit in hits]
+        bases, builder_name, waiting = _toolchain(findings, member_context, dockerfile, bases)
+        if not bases and not waiting:
+            findings.append(_finding(
+                "no-base",
+                f"no catalog base matches {service['upstream'] or service['name']}",
+                evidence=_image_evidence(service.get("upstream") or ""),
+            ))
         elif len(bases) > 1:
-            findings.append(_finding("multiple-bases", "more than one catalog base matches", service=service["name"], **_base_choices(bases)))
+            findings.append(_finding("multiple-bases", "more than one catalog base matches", service=service["name"], **_base_choices(hits)))
 
         base = bases[0] if bases else None
-        if base is not None and php_major(service["upstream"]) is not None and php_major(service["upstream"]) < 8:
-            findings.append(_finding("unsupported-runtime", f"{service['upstream']} cannot run on {base.name}", upstream=service["upstream"], base=base.name))
         if base is not None and chosen_base is None:
             chosen_base = base
+        member_version, version_open = _apply_php_version(
+            findings, member_context, service["upstream"], base, service["name"],
+        )
 
         install = detect_install(member_context)
         installs[service["name"]] = install
@@ -290,6 +362,9 @@ def _graph_plan(directory, ingest, snapshot, context, candidate, candidates, sur
             "context":      service["context"],
             "upstream":     service["upstream"],
             "install":      install,
+            "builder":      builder_name,
+            "version":      member_version,
+            "version_open": version_open,
             "env":          service["env"],
             "ports":        service["ports"],
             "depends_on":   service["depends_on"],
@@ -315,7 +390,7 @@ def _graph_plan(directory, ingest, snapshot, context, candidate, candidates, sur
         "base":         chosen_base.name if chosen_base else "",
         "candidate":    candidate["id"],
         "candidates":   [item["id"] for item in candidates],
-        "category":     chosen_base.category if chosen_base and chosen_base.category in {"web", "reversing", "pwn", "forensic", "crypto", "osint", "mobile", "blockchain"} else "web",
+        "category":     _category(ingest, chosen_base.category if chosen_base else ""),
         "contest":      identity["contest"],
         "description":  _description(context, ingest),
         "findings":     findings,
@@ -333,69 +408,191 @@ def _graph_plan(directory, ingest, snapshot, context, candidate, candidates, sur
         "solver":       identity["solver"],
         "title":        _title(ingest["id"]),
         "upstream":     "",
+        "writeup":      identity["writeup"],
     }
     return _write(directory, plan, findings)
 
 
+_SCAN = {".py", ".js", ".rb", ".php", ".json", ".txt", ".toml", ".yml", ".yaml", ".md"}
+_DEPENDENCY = {
+    "Cargo.toml",
+    "Gemfile",
+    "composer.json",
+    "go.mod",
+    "package-lock.json",
+    "package.json",
+    "pom.xml",
+    "requirements.txt",
+}
+
+
+def _toolchain(findings: list[dict], context: Path, dockerfile: str, bases: list[Base]) -> tuple[list[Base], str, bool]:
+    """Add the compile finding. The bool is true when the base is still open."""
+    report = resolve_toolchain(context, dockerfile, [base.name for base in bases])
+    if not report["needs"]:
+        return bases, "", False
+
+    if len(report["builders"]) > 1:
+        findings.append(_finding(
+            "multiple-builders",
+            "several languages need a compile",
+            choices=report["builders"],
+            evidence=report["evidence"],
+            base_for=report.get("base_for") or {},
+        ))
+    elif len(report["bases"]) > 1:
+        findings.append(_finding(
+            "builder-base",
+            "the compiled program could be served by more than one base",
+            choices=report["bases"],
+            builder=report["builder"],
+            evidence=report["evidence"],
+        ))
+    else:
+        findings.append(_finding(
+            "needs-builder",
+            f"{report['builder']} compiles the executable for {report['base']}",
+            builder=report["builder"],
+            base=report["base"],
+            evidence=report["evidence"],
+        ))
+
+    chosen = list(bases)
+    if report["base"] and all(item.name != report["base"] for item in chosen):
+        chosen.append(BY_NAME[report["base"]])
+    waiting = len(report["builders"]) > 1 or len(report["bases"]) > 1
+    return chosen, report["builder"], waiting
+
+
+def _image_evidence(upstream: str) -> list[dict]:
+    if not upstream:
+        return []
+    return [{"kind": "image", "file": "Dockerfile", "signal": upstream}]
+
+
+def _signal_kind(path: Path) -> str:
+    if path.name in _DEPENDENCY:
+        return "dependency"
+    if path.suffix.lower() == ".md":
+        return "prose"
+    return "source"
+
+
+def _mentions(context: Path, needle: str) -> list[tuple[str, str]]:
+    """Files whose text contains needle. Dependency names outrank prose and source."""
+    needle = needle.lower()
+    found: list[tuple[str, str]] = []
+    seen:  set[tuple[str, str]]  = set()
+    for path in context.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in _SCAN or path.stat().st_size > TEXT_LIMIT:
+            continue
+        if needle not in _read(path).lower():
+            continue
+        item = (_signal_kind(path), path.relative_to(context).as_posix())
+        if item in seen:
+            continue
+        seen.add(item)
+        found.append(item)
+    return found
+
+
+def _rel_files(context: Path, paths: list[Path], kind: str) -> list[tuple[str, str]]:
+    return [(kind, path.relative_to(context).as_posix()) for path in paths if path.is_file()]
+
+
 ## Main Function ---------------------------------------------------------------
-def select_bases(context: Path, dockerfile: str) -> list[Base]:
-    text     = _tree_text(context).lower()
-    package  = _read(context / "package.json").lower()
+def select_bases(context: Path, dockerfile: str) -> list[BaseHit]:
     upstream = _last_from(dockerfile).lower()
+    matched: list[tuple[str, list[tuple[str, str]]]] = []
 
-    names: list[str] = []
-    if "flask" in text or "flask" in _read(context / "requirements.txt").lower():
-        names.append("base/web-flask")
-    if "fastapi" in text:
-        names.append("base/web-fastapi")
-    if "express" in package:
-        names.append("base/web-express")
-    if "sinatra" in text or (context / "app.rb").is_file() or (context / "Gemfile").is_file() and "sinatra" in _read(context / "Gemfile").lower():
-        names.append("base/web-sinatra")
+    def add(name: str, evidence: list[tuple[str, str]]) -> None:
+        if name not in BY_NAME or any(existing == name for existing, _evidence in matched):
+            return
+        matched.append((name, evidence))
 
-    php_files = list(context.rglob("*.php"))
-    nginx = any(path.name.endswith(".conf") and "nginx" in path.name for path in context.rglob("*"))
-    if php_files and ("php-fpm" in upstream or "nginx" in upstream or nginx):
-        names.append("base/web-php-nginx")
+    flask = _mentions(context, "flask")
+    if flask:
+        add("base/web-flask", flask)
+    fastapi = _mentions(context, "fastapi")
+    if fastapi:
+        add("base/web-fastapi", fastapi)
+
+    package_text = _read(context / "package.json").lower()
+    if "express" in package_text:
+        add("base/web-express", [("dependency", "package.json")])
+
+    sinatra = _mentions(context, "sinatra")
+    if (context / "app.rb").is_file() and ("source", "app.rb") not in sinatra:
+        sinatra.append(("source", "app.rb"))
+    gemfile = context / "Gemfile"
+    if gemfile.is_file() and "sinatra" in _read(gemfile).lower() and ("dependency", "Gemfile") not in sinatra:
+        sinatra.append(("dependency", "Gemfile"))
+    if sinatra:
+        add("base/web-sinatra", sinatra)
+
+    php_files = [path for path in context.rglob("*.php") if path.is_file()]
+    nginx_files = [
+        path for path in context.rglob("*")
+        if path.is_file() and path.name.endswith(".conf") and "nginx" in path.name
+    ]
+    php_evidence = _rel_files(context, php_files, "source")
+    if php_files and ("php-fpm" in upstream or "nginx" in upstream or nginx_files):
+        evidence = list(php_evidence) + _rel_files(context, nginx_files, "source")
+        if upstream:
+            evidence.append(("image", "Dockerfile"))
+        add("base/web-php-nginx", evidence)
     elif php_files or upstream.startswith("php:"):
-        names.append("base/web-php-apache")
+        evidence = list(php_evidence)
+        if upstream.startswith("php:"):
+            evidence.append(("image", "Dockerfile"))
+        add("base/web-php-apache", evidence or [("image", "Dockerfile")])
 
-    if "spring-boot" in text or (context / "pom.xml").is_file() and "spring" in _read(context / "pom.xml").lower():
-        names.append("base/web-spring")
+    spring = _mentions(context, "spring-boot")
+    pom = context / "pom.xml"
+    if pom.is_file() and "spring" in _read(pom).lower() and ("dependency", "pom.xml") not in spring:
+        spring.append(("dependency", "pom.xml"))
+    if spring:
+        add("base/web-spring", spring)
 
-    elf = [path for path in context.rglob("*") if path.is_file() and path.stat().st_size > 4 and path.read_bytes()[:4] == b"\x7fELF"]
+    elf = [
+        path for path in context.rglob("*")
+        if path.is_file() and path.stat().st_size > 4 and path.read_bytes()[:4] == b"\x7fELF"
+    ]
     if elf:
-        names.append("base/pwn-socat")
+        add("base/pwn-socat", _rel_files(context, elf, "binary"))
 
-    python_files   = list(context.rglob("*.py"))
+    names = [name for name, _evidence in matched]
+    python_files = [path for path in context.rglob("*.py") if path.is_file()]
     http_framework = any(name in names for name in ("base/web-flask", "base/web-fastapi"))
-    if python_files and not http_framework and ("socket" in text or upstream.startswith("python:")) and "flask" not in text:
-        if "socket" in text and "flask" not in text and "fastapi" not in text:
-            names.append("base/python-socat")
-        elif not names and upstream.startswith("python:"):
-            names.append("base/python")
+    socket_hits = _mentions(context, "socket")
+    if python_files and not http_framework and (socket_hits or upstream.startswith("python:")) and not flask:
+        if socket_hits and not fastapi:
+            add("base/python-socat", _rel_files(context, python_files, "source"))
+        elif not matched and upstream.startswith("python:"):
+            add("base/python", [("image", "Dockerfile")])
 
-    if "go.mod" in {path.name for path in context.rglob("go.mod")} or list(context.rglob("Cargo.toml")):
-        names.append("base/web-native")
+    node_files = [path for path in context.rglob("*.js") if path.is_file()]
+    if node_files and "base/web-express" not in {name for name, _evidence in matched}:
+        node_evidence: list[tuple[str, str]] = []
+        for path in context.rglob("*"):
+            if not path.is_file() or path.suffix.lower() not in _SCAN or path.stat().st_size > TEXT_LIMIT:
+                continue
+            raw = _read(path)
+            if "net.createServer" in raw or "net.createserver" in raw.lower().replace(" ", ""):
+                node_evidence.append((_signal_kind(path), path.relative_to(context).as_posix()))
+        if node_evidence:
+            add("base/nodejs-socat", node_evidence)
 
-    node_files = list(context.rglob("*.js"))
-    if node_files and "base/web-express" not in names and ("net.createserver" in text.replace(" ", "") or "net.createServer" in text):
-        names.append("base/nodejs-socat")
+    html = [path for path in context.rglob("*.html") if path.is_file()]
+    if html and not php_files and not matched:
+        add("base/web-nginx", _rel_files(context, html, "source"))
 
-    html = list(context.rglob("*.html"))
-    if html and not php_files and not names:
-        names.append("base/web-nginx")
+    if not matched and upstream.startswith("node"):
+        add("base/nodejs", [("image", "Dockerfile")])
+    if not matched and any(token in upstream for token in ("openjdk", "eclipse-temurin", "java")):
+        add("base/java", [("image", "Dockerfile")])
 
-    if not names and upstream.startswith("node"):
-        names.append("base/nodejs")
-    if not names and any(token in upstream for token in ("openjdk", "eclipse-temurin", "java")):
-        names.append("base/java")
-
-    unique: list[str] = []
-    for name in names:
-        if name not in unique and name in BY_NAME:
-            unique.append(name)
-    return [BY_NAME[name] for name in unique]
+    return [BaseHit(BY_NAME[name], tuple(evidence)) for name, evidence in matched]
 
 
 def build_plan(
@@ -420,6 +617,7 @@ def build_plan(
 
         findings.append(_finding("no-candidate", "no Dockerfile or compose file was found"))
         plan = {"findings": findings, "id": ingest["id"], "slug": ingest["id"]}
+        _prepare(findings)
         write_json(directory / "plan.json", plan)
         review(findings, id=ingest["id"], plan=str(directory / "plan.json"))
 
@@ -444,28 +642,26 @@ def build_plan(
     dockerfile_path = context / "Dockerfile"
     dockerfile      = _read(dockerfile_path) if dockerfile_path.is_file() else ""
     upstream        = _last_from(dockerfile) if dockerfile else ""
-    bases           = select_bases(context, dockerfile) if dockerfile else []
-    if not bases:
-        findings.append(_finding("no-base", f"no catalog base matches {upstream or candidate['id']}"))
+    hits            = select_bases(context, dockerfile) if dockerfile else []
+    bases           = [hit.base for hit in hits]
+    bases, builder_name, waiting = _toolchain(findings, context, dockerfile, bases)
+    if not bases and not waiting:
+        findings.append(_finding(
+            "no-base",
+            f"no catalog base matches {upstream or candidate['id']}",
+            evidence=_image_evidence(upstream),
+        ))
     elif len(bases) > 1:
         findings.append(
             _finding(
                 "multiple-bases",
                 "more than one catalog base matches",
-                **_base_choices(bases),
+                **_base_choices(hits),
             )
         )
 
     chosen = bases[0] if bases else None
-    if chosen is not None and php_major(upstream) is not None and php_major(upstream) < 8:
-        findings.append(
-            _finding(
-                "unsupported-runtime",
-                f"{upstream} cannot run on {chosen.name}",
-                upstream = upstream,
-                base     = chosen.name,
-            )
-        )
+    version, _open = _apply_php_version(findings, context, upstream, chosen)
 
     if any(name in {"USER", "ENTRYPOINT"} for name in _instruction_names(dockerfile)):
         findings.append(_finding("drops-privilege", "the last stage sets USER or ENTRYPOINT; normalize will drop them"))
@@ -493,10 +689,6 @@ def build_plan(
 
             if service.get("privileged") or service.get("cap_add") or _host_mount(service):
                 findings.append(_finding("host-mount", f"service {name} asks for extra privileges or a host mount", service=name))
-
-    solver = _solver(context)
-    if solver is None:
-        findings.append(_finding("missing-solver", "no solver was found; accept one with solver set to stub"))
 
     contest = ingest.get("contest") or None
     slug, truncated = propose_slug(ingest["id"], contest)
@@ -536,7 +728,9 @@ def build_plan(
     dropped:    list[str] = []
     install               = detect_install(context)
     if chosen is not None and dockerfile and not any(item["code"] == "unsupported-runtime" for item in findings):
-        rewritten, copies, found_flag, dropped = rewrite_dockerfile(dockerfile, chosen, context, install=install)
+        rewritten, copies, found_flag, dropped = rewrite_dockerfile(
+            dockerfile, chosen, context, install=install, version=version,
+        )
         copied = [dest for _source, dest in copies]
         if found_flag:
             flag_path = found_flag
@@ -550,10 +744,11 @@ def build_plan(
         "apk":          apk,
         "author":       ingest.get("author") or "",
         "base":         chosen.name if chosen else "",
+        "builder":      builder_name,
         "bases":        [base.name for base in bases],
         "candidate":    candidate["id"],
         "candidates":   [item["id"] for item in candidates],
-        "category":     chosen.category if chosen else "",
+        "category":     _category(ingest, chosen.category if chosen else ""),
         "contest":      contest or "",
         "copied":       copied,
         "description":  _description(context, ingest),
@@ -573,10 +768,13 @@ def build_plan(
         "platform":     platform,
         "sidecars":     sidecars,
         "slug":         slug,
-        "solver":       str(solver.relative_to(context)) if solver else "",
+        "solver":       _rel(context, _solver(context)),
         "title":        _title(ingest["id"]),
+        "writeup":      _rel(context, _writeup(context)),
         "upstream":     upstream,
+        "version":      version,
     }
+    _prepare(findings)
     write_json(directory / "plan.json", plan)
     if findings:
         review(findings, id=ingest["id"], slug=slug, plan=str(directory / "plan.json"))

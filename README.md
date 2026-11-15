@@ -1,6 +1,6 @@
 # HunterGround Toolkit
 
-Command-line toolkit for authoring [HunterGround](https://hunterground.io) challenges and contests. It scaffolds a tree from a base image, lints `challenge.yaml`, builds and runs the challenge locally, checks a solver, and pushes the record to the platform.
+Command-line toolkit for authoring [HunterGround](https://hunterground.io) challenges and contests. It scaffolds a tree, lints `challenge.yaml`, builds and runs the challenge instance locally, checks a solver, and pushes the record to the platform.
 
 Python 3.11 or newer. An image scaffold reads the base digest through Docker. `build` and `run` need Docker for a container or scenario.
 
@@ -12,31 +12,40 @@ That puts `hg` on `PATH`.
 
 ## Harness
 
-The harness is how an agent uses this toolkit. The skills in `skills/` choose the command, the order, and when to stop. A person runs `hg` directly. Install the skills for Cursor, or for every supported agent:
+The harness is how an agent uses this toolkit. The skills in `skills/` choose the command, the order, and when to stop. A person runs `hg` directly. Install the skills for every supported agent:
 
 ```sh
 python scripts/install-skills.py
 python scripts/install-skills.py --tool all
 ```
 
-`--tool` accepts `cursor`, `claude`, `codex`, `agents`, or `all`. `--scope user` installs into the home directory. The canonical files stay in `skills/`.
+`--tool` accepts `cursor`, `claude`, `codex`, `agents`, `opencode`, or `all`. `--scope user` installs into the home directory. `opencode` always installs into `~/.config/opencode/skills`. The canonical files stay in `skills/`.
 
-- A new challenge follows `hg-challenge`, then [docs/examples/challenge.md](docs/examples/challenge.md). A static handout is [docs/examples/static-challenge.md](docs/examples/static-challenge.md).
+- A new challenge follows `hg-challenge` until `hg challenge verify` exits 0, then [docs/examples/challenge.md](docs/examples/challenge.md). A static handout is [docs/examples/static-challenge.md](docs/examples/static-challenge.md).
 - A new contest, or a lint and deploy after the challenges exist, follows `hg-contest`, then [docs/examples/contest.md](docs/examples/contest.md).
-- One existing challenge directory, git URL, or archive follows `hg-convert`, then [docs/examples/convert.md](docs/examples/convert.md).
-- A directory, archive, or repository of challenges for a contest follows `hg-contest-convert`. Resume each review with `hg-convert`, then lint and deploy with `hg-contest`.
+- Converting one existing challenge follows `hg-convert`. Converting a repository follows `hg-contest-convert`. Each skill runs the convert command and answers an exit 2 while the destination has no `AGENTS.md`. A contest-scope exit 2, the schedule window, is answered by `hg-contest-convert` before that file exists. When `AGENTS.md` is in the destination, the skill stops.
+- The agent opened in the destination reads `AGENTS.md` and ports the tree: `hg challenge lint`, and `hg challenge build` plus `hg challenge run` when `spec.runtime` is not `static`. A solver, a writeup, and `hg challenge verify` wait until the instruction asks for them. A contest `AGENTS.md` is the coordinator: one worker per child, then `hg contest lint`. Leave `spec.visibility: draft`. `hg contest deploy` waits until someone asks to publish.
+- A solver and a writeup for a tree that already lints follow `hg-solve`, which stays until `hg challenge verify` exits 0. A person who runs `hg` directly follows [docs/examples/convert.md](docs/examples/convert.md).
 
 ## Author a challenge
 
-A challenge is one `challenge.yaml` plus its build context. Scaffold writes the tree outside this repository. The destination must be missing or empty.
+Challenge can be [static](docs/examples/static-challenge.md) or [dynamic](docs/examples/challenge.md). Static challenge don't require any instance and player only need to solve problem from handout to obtain the flag. The dynamic challenge require player to spawn and interact with instance to obtain the flag.
+
+For static or dynamic challenge one manifest `challenge.yaml` describing the challenge. A dynamic challenge will have build context. Scaffold writes the tree outside this repository. The destination must be missing or empty.
 
 ```sh
+# scaffold static challenge, must specify the category
+hg challenge scaffold --id forensic-note-01 --title "Locker note" --author xathrya \
+  --category forensic --dest ../forensic-note-01
+cd ../forensic-note-01
+
+# scaffold dynamic challenge, must specify the base image
 hg bases pull web-nginx
 hg challenge scaffold --base web-nginx --id web-xss-01 --dest ../web-xss-01
 cd ../web-xss-01
 ```
 
-Scaffold writes `challenge.yaml` (`spawn: image`, `state: hidden`), a Dockerfile that `FROM`s the base through a build-arg, `private/writeup.md`, and `private/solve.sh`. It fills `build.fromDigest` with the base image's manifest-list digest. `--base` accepts `web-nginx` or `base/web-nginx`. Omitting `--base` writes a static challenge with no instance and needs `--category`. Both scaffold commands also write `.github/workflows/build.yaml`. On push to `main` that workflow pulls the challenge's base images, builds, pushes to GHCR, and commits `image.registry` and `image.digest` back with `[skip ci]`. Pass `--no-ci` to skip it, or delete `.github/` to remove it.
+For dynamic challenge, scaffold writes `challenge.yaml` (`spawn: image`, `state: hidden`), a Dockerfile that `FROM`s the base through a build-arg, `private/writeup.md`, and `private/solve.sh`. It fills `build.fromDigest` with the base image's manifest-list digest. `--base` accepts `web-nginx` or `base/web-nginx`. Omitting `--base` writes a static challenge with no instance and needs `--category`. Both scaffold commands also write `.github/workflows/build.yaml`. On push to `main` that workflow pulls the challenge's base images, builds, pushes to GHCR, and commits `image.registry` and `image.digest` back with `[skip ci]`. Pass `--no-ci` to skip it, or delete `.github/` to remove it.
 
 Edit the app, replace the writeup and solver stubs, then check it locally. [docs/examples/challenge.md](docs/examples/challenge.md) walks through a Flask challenge from scaffold to `verify`.
 
@@ -51,13 +60,15 @@ hg challenge stop
 
 `lint` checks the tree against the schema. Unknown keys fail. `build` tags `challenges/<category>/<id>:local` (for example `challenges/web/web-xss-01:local`) and pulls a missing base from Docker Hub under the `hunterground` org. `run` binds published ports on `127.0.0.1`, generates each dynamic flag as `flag{` plus 32 hex characters, and prints the player connection. `status` reports whether each container is running, the published port, and the connection recorded by `run`. It exits non-zero when the graph is not fully up. A static challenge reports `static`. `solve` runs `scripts.test` against that graph. `stop` removes the containers and keeps the image. `clean` removes the `:local` tag as well.
 
-`verify` stays on the author's machine: strict lint, build, run, solver, then cleanup. CI does not run it.
+A static challenge uses `lint`, `build`, and `verify`. `build` runs `private/build.sh` and writes the handout under `dist/`. `run` and `solve` stay on an image challenge. The walkthrough is [docs/examples/static-challenge.md](docs/examples/static-challenge.md).
+
+`verify` stays on the author's machine. For an image it is strict lint, the image build, run, the solver, then cleanup. For a static challenge it is strict lint, the handout script, and the solver. CI does not run it.
 
 ```sh
 hg challenge verify
 ```
 
-`--strict` requires the `build.fromDigest` scaffold wrote, a writeup and solver that are not the scaffold stubs, and a `metadata.id` that matches `main` once `main` has one. `hg challenge digest` prints the canonical `sha256:` of the manifest.
+`--strict` requires the `build.fromDigest` scaffold wrote when the challenge has an image, a writeup and solver that are not the scaffold stubs, and a `metadata.id` that matches `main` once `main` has one. A static challenge has no `build.fromDigest`. `hg challenge digest` prints the canonical `sha256:` of the manifest.
 
 ### Manifest
 
@@ -149,29 +160,35 @@ Read the flag from the service the way a player would. Use `CHALLENGE_FLAG_FLAG`
 
 ## Convert a challenge
 
-`hg challenge convert` turns one directory, git URL, or archive into a HunterGround tree. `hg contest convert` turns a repository of challenges into a contest. Both print one JSON object. [docs/examples/convert.md](docs/examples/convert.md) walks one challenge from the source through a decision file to `hg challenge verify`, and a repository through to `hg contest deploy`.
+`hg challenge convert` turns one directory, git URL, or archive into a HunterGround tree. `hg contest convert` turns a repository of challenges into a contest. Both print one JSON object. Exit 0 writes `AGENTS.md` into the destination. [docs/examples/convert.md](docs/examples/convert.md) walks one challenge from the source through a decision file and the port, and a repository through the contest coordinator.
 
-The workspace holds the snapshot and the plan. The challenge you author is `<dest>/<id>/` when `--dest` names a contest that already has `contest.yaml`. They are different directories. A challenge workspace is `~/.local/state/hg/convert/<id>/`, or `$XDG_STATE_HOME/hg/convert/<id>/`, unless `HG_STATE_HOME` is set. A contest workspace is `<state>/contests/<id>/`. `--beside` stores a new workspace at `<parent>/.hg/convert/<id>/`, and a contest workspace at `<parent>/.hg/convert/contests/<id>/`.
+The convert command writes the manifest and the service template. `AGENTS.md` then ports that template until the tree lints. An instance also builds and runs. The port reads `.hg/convert/snapshot` and leaves it unchanged. A solver and a writeup wait until someone asks. Follow `hg-solve` for that request, then `hg challenge verify`. `verify` refuses a stub solver and a missing or stub writeup.
+
+The workspace holds the snapshot and the plan. With `--dest`, a challenge workspace is `<dest>/<id>/.hg/convert/` and a contest workspace is `<dest>/.hg/convert/`. `.hg/run.json` stays beside that directory. Without `--dest`, a challenge workspace is `~/.local/state/hg/convert/<id>/`, or `$XDG_STATE_HOME/hg/convert/<id>/`, unless `HG_STATE_HOME` is set. A contest workspace is `<state>/contests/<id>/`. `--beside` applies only without `--dest`, and stores a new workspace at `<parent>/.hg/convert/<id>/`, or a contest workspace at `<parent>/.hg/convert/contests/<id>/`. `--state` also applies only without `--dest`.
 
 ```sh
 hg challenge convert ./some-challenge --id web-login --contest picoctf-2024 --author "xathrya" \
   --dest ../picoctf-2024
 ```
 
-`--dest` copies the tree into that contest. Create the contest first with `hg contest scaffold` or `hg contest convert`. Exit 0 writes the tree. Exit 2 returns findings and writes nothing until you resume with a decision file. That resume does not copy the source again. Exit 1 stops.
+`--dest` copies the tree into that contest and keeps the snapshot at `<dest>/<id>/.hg/convert/snapshot`. Create the contest first with `hg contest scaffold` or `hg contest convert`. Exit 0 writes the tree and leaves the snapshot. `hg challenge convert --release --id <id> --dest <contest>` removes `.hg/convert` after verify and leaves `.hg/run.json`. Without `--dest`, the workspace stays, because its `tree/` is the only copy. Exit 2 returns findings and writes `decision.draft.json` in the workspace. A blank value in that file is not an answer. Resume reads it when `--decision` is omitted, and an explicit `--decision` is used instead. That resume does not copy the source again. Exit 1 stops. The workspace stays after exit 2 and exit 1.
 
 ```sh
-hg challenge convert --id web-login --decision decision.json --dest ../picoctf-2024
+hg challenge convert --resume --id web-login --dest ../picoctf-2024
 ```
 
-`--auto` fills a missing solver with `stub`, keeps a truncated slug, and drops `USER` or `ENTRYPOINT`. A decision file still wins on any key it sets. A taken slug, several matching bases, an unchecked platform, a flag left in application source, an unpinned sidecar, a host mount, a missing base, an unsupported runtime, an Alpine package install, several challenge directories, or no candidate still exits 2. A stub solver is reported as `"solver": "stub"`. `verify` refuses that stub.
+`--auto` keeps a truncated slug and drops `USER` or `ENTRYPOINT`. It also accepts `multiple-bases` when one choice is backed by a dependency file and every other choice matched only in prose. It does not invent a solver or a writeup. A source solver is `"solver": "upstream"`. A missing solver is `"solver": "absent"`, and a missing writeup is `"writeup": "absent"`. A decision file still wins on any key it sets, including `"solver": "stub"` for the scaffold solver. A taken slug, a real base tie, an unchecked platform, a flag left in application source, an unpinned sidecar, a host mount, a missing base, a static challenge whose parent directory is not a known category, an unsupported runtime, an Alpine package install, several challenge directories, a builder tie, or no candidate still exits 2. A parent named `foren` or `rev` becomes `forensic` or `reversing`. Five resumes is the bound. The same finding code on the next resume ends that run.
 
 ```sh
 hg contest convert ./challenges --contest picoctf-2024 --author "xathrya" --auto \
   --dest ../picoctf-2024 --starts-at 2026-04-01T00:00:00Z --ends-at 2026-04-03T00:00:00Z
 ```
 
-A missing start or end exits 2 with `"scope": "contest"` and writes no contest. Resume with `--id` and a decision file. That does not clone the source again. The decision may include `challenges`, an object keyed by run id, using the same keys as a challenge decision. Exit 0 means every challenge is `ok` or `ready`. Exit 2 after the contest exists has `"scope": "challenges"`: at least one challenge needs review and none failed. Exit 1 means a challenge failed. Later challenges still run. A review item is left out of the contest. Resume that id with `hg challenge convert --id … --decision … --dest …`, then `hg contest lint` and `hg contest deploy`. The contest stays a draft until its `visibility` is `published`. An existing destination is kept when `metadata.id` matches the proposed contest.
+A missing start is tomorrow at 00:00 in the local timezone, and a missing end is seven days after that start. The end must be after the start. An invalid window exits 2 with `"scope": "contest"` and writes no `contest.yaml`. The same exit writes `decision.draft.json` in `<dest>/.hg/convert`. Resume with `--resume --id` and `--dest`. That reads the draft when `--decision` is omitted, it does not clone the source again, and it does not ingest a challenge that already has a snapshot. The draft may include `challenges`, an object keyed by run id, using the same keys as a challenge decision. A challenge that was already accepted stays accepted when its key is omitted. Exit 0 means every challenge is `ok` or `ready`. The snapshots stay. Exit 2 after the contest exists has `"scope": "challenges"`: at least one challenge needs review and none failed. Exit 1 means a challenge failed. Later challenges still run. A review item is left out of the contest. Resume that id with `hg challenge convert --resume --id … --dest …`. An existing destination is kept when `metadata.id` matches the proposed contest. `<source>` may be `.`. `--contest` then defaults to the slug of that directory's name.
+
+After exit 0, open the destination and follow `AGENTS.md`. One challenge is lint, and `build` plus `run` when `spec.runtime` is not `static`. Leave `private/solve.sh` and `private/writeup.md` until someone asks for them. `hg challenge convert --release --id <id> --dest <contest>` removes that challenge's `.hg/convert` after `hg challenge verify` exits 0 and leaves `.hg/run.json`.
+
+A contest `AGENTS.md` is the coordinator. One worker owns each child and follows `<id>/AGENTS.md`. The coordinator does not answer challenge findings and does not walk those directories. After every worker returns, run `hg contest lint`. `hg contest convert --release --id <contest> --dest <contest>` removes `<dest>/.hg/convert` and each `<dest>/<id>/.hg/convert` this contest created, after that lint passes and every accepted child is verified. A challenge workspace that already existed outside the destination is left in place. `hg contest deploy` waits until someone asks to publish. Leave `spec.visibility: draft` until then.
 
 ## Author a contest
 

@@ -9,11 +9,15 @@ import sys
 
 
 TOOLS = {
-    "cursor": ".cursor/skills",
-    "claude": ".claude/skills",
-    "codex":  ".codex/skills",
-    "agents": ".agents/skills",
+    "cursor":   ".cursor/skills",
+    "claude":   ".claude/skills",
+    "codex":    ".codex/skills",
+    "agents":   ".agents/skills",
+    "opencode": ".config/opencode/skills",
 }
+
+# OpenCode reads skills from the user config directory, not the project tree.
+USER_TOOLS = {"opencode"}
 
 
 ## Helper Functions ------------------------------------------------------------
@@ -30,7 +34,7 @@ def _skills(project: Path) -> list[Path]:
 
 def _destination(project: Path, tool: str, scope: str) -> Path:
     relative = Path(TOOLS[tool])
-    if scope == "user":
+    if scope == "user" or tool in USER_TOOLS:
         return Path.home() / relative
     return project / relative
 

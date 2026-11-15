@@ -3,11 +3,13 @@
 from pathlib                import Path
 from hg.complete            import directories
 from hg.contest             import contest_types
+from hg.convert.agents      import write_agents
 from hg.convert.batch       import publish_tree
 from hg.convert.contest     import convert_contest
 from hg.convert.convert     import finish
+from hg.convert.draft       import draft_path, load_draft
 from hg.convert.ingest      import ingest
-from hg.convert.state       import locate, read_json
+from hg.convert.state       import adopt, locate, read_json, release_challenge, release_contest
 from hg.errors              import CommandExit
 import argparse
 import json
@@ -38,20 +40,24 @@ def add_contest_text_flags(parser, *, type_required: bool, when_required: bool, 
     parser.add_argument(
         "--starts-at",
         required = when_required,
-        help     = "Start time, RFC 3339, when the contest is new",
+        help     = "Start time, RFC 3339, when the contest is new" if when_required else "Start time, RFC 3339. Defaults to tomorrow 00:00 local",
     )
     parser.add_argument(
         "--ends-at",
         required = when_required,
-        help     = "End time, RFC 3339, when the contest is new",
+        help     = "End time, RFC 3339, when the contest is new" if when_required else "End time, RFC 3339. Defaults to 7 days after the start",
     )
     parser.add_argument("--description", default="", help="Contest description when the contest is new")
 
 
-def _directory(run_id: str, state: str | None) -> Path:
-    directory = locate(run_id, state=state)
+def _directory(run_id: str, state: str | None, dest: str | None) -> Path:
+    directory = locate(run_id, state=None if dest else state, dest=dest)
     if not (directory / "ingest.json").is_file():
-        raise CommandExit(1, {"status": "error", "message": f"no ingest for {run_id}", "path": str(directory)})
+        raise CommandExit(1, {
+            "status":   "error",
+            "message": f"no ingest for {run_id}; start with hg challenge convert <source> --id {run_id}",
+            "path":     str(directory),
+        })
     return directory
 
 
@@ -65,8 +71,19 @@ def _convert(args: argparse.Namespace) -> dict:
     """Ingest when a source is given, accept a decision, then write and lint the tree.
 
     A review with no decision and without --auto stops before normalize.
-    Resuming passes --id and --decision and leaves the snapshot in place.
+    A source starts the conversion. --resume continues the workspace named by --id.
     """
+    if args.release:
+        if args.source or args.resume:
+            raise CommandExit(1, {"status": "error", "message": "--release does not take a source or --resume"})
+        if not args.dest:
+            raise CommandExit(1, {"status": "error", "message": "hg challenge convert --release needs --dest"})
+        path = release_challenge(args.dest, args.id)
+        return {"status": "ok", "id": args.id, "released": str(path)}
+    if args.source and args.resume:
+        raise CommandExit(1, {"status": "error", "message": "a source starts a conversion; --resume continues one"})
+    if not args.source and not args.resume:
+        raise CommandExit(1, {"status": "error", "message": "pass <source> to start, or --resume --id <workspace> to continue"})
     decision = _decision(args.decision)
     if args.source:
         ingest(
@@ -78,11 +95,23 @@ def _convert(args: argparse.Namespace) -> dict:
             subdir  = args.subdir,
             beside  = args.beside,
             state   = args.state,
+            dest    = args.dest,
             force   = args.force,
         )
-    directory = _directory(args.id, args.state)
-    result    = finish(directory, decision, auto=args.auto)
+    directory = _directory(args.id, args.state, args.dest)
+    if decision is None:
+        decision = load_draft(draft_path(directory))
+
+    try:
+        result = finish(directory, decision, auto=args.auto)
+    except CommandExit as exc:
+        if exc.code == 2 and args.dest:
+            dest = Path(args.dest).expanduser().resolve()
+            if (dest / "contest.yaml").is_file():
+                write_agents(dest, kind="contest")
+        raise
     if not args.dest:
+        result.pop("preserve", None)
         return result
 
     contest = args.contest
@@ -96,12 +125,22 @@ def _convert(args: argparse.Namespace) -> dict:
         Path(args.dest).expanduser().resolve(),
         args.id,
         contest,
+        preserve = not args.force and bool(result.pop("preserve", False)),
     )
     result["dest"] = str(Path(args.dest).expanduser().resolve())
+    result["path"] = result["tree"]
+    adopt(directory, args.dest, args.id)
     return result
 
 
 def _contest(args: argparse.Namespace) -> tuple[dict, int]:
+    if args.release:
+        if args.source or args.resume:
+            raise CommandExit(1, {"status": "error", "message": "--release does not take a source or --resume"})
+        if not args.dest or not args.id:
+            raise CommandExit(1, {"status": "error", "message": "hg contest convert --release needs --id and --dest"})
+        path = release_contest(args.dest, args.id)
+        return {"status": "ok", "id": args.id, "released": str(path)}, 0
     return convert_contest(
         args.source,
         contest         = args.contest,
@@ -122,6 +161,7 @@ def _contest(args: argparse.Namespace) -> tuple[dict, int]:
         ref             = args.ref,
         subdir          = args.subdir,
         with_ci         = not args.no_ci,
+        resume          = args.resume,
     )
 
 
@@ -145,27 +185,31 @@ def _plain_flag(parser, *flags, completer=None, help=None, **kwargs):
 
 
 def _convert_arguments(parser, flag) -> None:
-    parser.add_argument("source", nargs="?")
-    parser.add_argument("--id", required=True)
+    parser.add_argument("source", nargs="?", help="directory, git URL, or archive. Starts a conversion")
+    parser.add_argument("--id", required=True, help="run name. On --resume, the workspace created by the start command")
+    parser.add_argument("--resume", action="store_true", help="continue the workspace named by --id. Omit the source")
     parser.add_argument("--state", help="directory that contains the run, instead of the default state root")
     parser.add_argument("--author")
     parser.add_argument("--contest")
-    parser.add_argument("--beside", action="store_true")
-    parser.add_argument("--force", action="store_true")
+    parser.add_argument("--beside",  action="store_true")
+    parser.add_argument("--force",   action="store_true")
     parser.add_argument("--ref")
     parser.add_argument("--subdir")
     parser.add_argument("--decision")
-    parser.add_argument("--auto", action="store_true", help="apply safe finding defaults and stop on the rest")
+    parser.add_argument("--auto",    action="store_true", help="apply safe finding defaults and stop on the rest")
+    parser.add_argument("--release", action="store_true", help="remove .hg/convert for this challenge after verify")
     flag(parser, "--dest", completer=directories, help="existing contest directory to copy the challenge into")
 
 
 def _contest_arguments(parser, flag) -> None:
-    parser.add_argument("source", nargs="?")
-    parser.add_argument("--id", help="contest workspace. Defaults to --contest or the repository name")
-    parser.add_argument("--contest", help="contest id. Defaults to the slug of the repository or directory name")
+    parser.add_argument("source", nargs="?", help="directory, git URL, or archive. Starts a conversion")
+    parser.add_argument("--id", help="workspace name. On --resume, the workspace created by the start command. On start, defaults to --contest or the source directory name")
+    parser.add_argument("--resume", action="store_true", help="continue the workspace named by --id. Omit the source")
+    parser.add_argument("--contest", help="contest id. Defaults to the slug of the source directory name")
     parser.add_argument("--author")
     parser.add_argument("--decision")
     parser.add_argument("--auto", action="store_true", help="apply safe challenge defaults and stop on the rest")
+    parser.add_argument("--release", action="store_true", help="remove .hg/convert for this contest after verify")
     flag(parser, "--dest", completer=directories, help="contest tree to create or extend")
     add_contest_text_flags(parser, type_required=False, when_required=False, flag=flag)
     parser.add_argument("--participation", help="individual or team, when the contest type allows it")
@@ -183,7 +227,10 @@ def add_commands(challenge_sub, contest_sub, flag) -> None:
         "convert",
         help    = "Turn a directory, git URL, or archive into a challenge tree",
         summary = "Turn a directory, git URL, or archive into a challenge tree.",
-        example = 'hg challenge convert ./some-challenge --id web-login --author "Ada" --contest picoctf-2024 --auto',
+        example = "\n".join((
+            'hg challenge convert ./some-challenge --id web-login --author "Ada" --contest picoctf-2024 --auto',
+            'hg challenge convert --resume --id web-login --decision decision.json --dest ../picoctf-2024',
+        )),
         section = "Convert",
     )
     _convert_arguments(convert, flag)
@@ -200,6 +247,7 @@ def add_commands(challenge_sub, contest_sub, flag) -> None:
             "  --dest ../picoctf-2024 \\",
             "  --starts-at 2026-04-01T00:00:00Z \\",
             "  --ends-at 2026-04-03T00:00:00Z",
+            "hg contest convert --resume --id picoctf-2024 --decision decision.json --dest ../picoctf-2024",
         )),
         section = "Convert",
     )

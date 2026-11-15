@@ -419,8 +419,9 @@ def _check_init(root: Path, member: dict, errors: list[str]) -> None:
         if not isinstance(item, dict):
             errors.append(f"{member.get('name')} init entry must be an object")
             continue
+
         source = item.get("source")
-        path = item.get("path")
+        path   = item.get("path")
         if not isinstance(source, str) or not (root / source).is_file():
             errors.append(f"{member.get('name')} init source {source!r} is missing")
         if not isinstance(path, str) or not path.startswith("/"):
@@ -954,11 +955,17 @@ def _strict(root: Path, data: dict, errors: list[str]) -> None:
     spec = data["spec"]
     runtime = spec.get("runtime")
     writeup = root / "private" / "writeup.md"
-    if writeup.is_file() and writeup.read_text(encoding="utf-8") == WRITEUP:
+    if not writeup.is_file():
+        errors.append("private/writeup.md is missing")
+    elif writeup.read_text(encoding="utf-8") == WRITEUP:
         errors.append("private/writeup.md is still the scaffold stub")
 
-    solve = root / "private" / "solve.sh"
-    if solve.is_file() and solve.read_text(encoding="utf-8") in (SOLVE_SH, STATIC_SOLVE_SH):
+    scripts = spec.get("scripts") if isinstance(spec.get("scripts"), dict) else {}
+    test    = scripts.get("test")
+    solve   = _relative_inside(root, test) if isinstance(test, str) else None
+    if solve is None or not solve.is_file():
+        errors.append("scripts.test is missing")
+    elif solve.read_text(encoding="utf-8") in (SOLVE_SH, STATIC_SOLVE_SH):
         errors.append("private/solve.sh is still the scaffold stub")
 
     if runtime in ("container", "scenario") and spec.get("spawn") != "compose":
@@ -1036,9 +1043,6 @@ def _strict(root: Path, data: dict, errors: list[str]) -> None:
 
 def _semantic(root: Path, data: dict) -> list[str]:
     errors: list[str] = []
-    if not (root / "private" / "writeup.md").is_file():
-        errors.append("private/writeup.md is missing")
-
     metadata     = data["metadata"]
     challenge_id = metadata["id"]
     category     = metadata["category"]

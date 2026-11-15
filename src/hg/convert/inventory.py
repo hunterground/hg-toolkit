@@ -3,11 +3,25 @@
 from pathlib            import Path
 from hg.convert.rewrite import CANDIDATE_RE, flag_literal, is_flag_file, logical_lines
 from hg.convert.slugs   import slug_part
+import re
 import yaml
 
 
 COMPOSE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 _SKIP_PARTS   = {".git", ".hg", ".hg-harness", "node_modules"}
+_META_NAMES   = {
+    "copying",
+    "license",
+    "license.md",
+    "license.txt",
+    "makefile",
+    "readme",
+    "readme.md",
+}
+_OPTIONAL_BUILD  = {"generator", "src"}
+_HANDOUT_NAMES   = {"dist", "handout", "public", "release", "upload"}
+_SCRIPT_SUFFIXES = {".py", ".sh"}
+_FLAG_HEADING    = re.compile(r"^#{1,6}\s+flag\s*$", re.IGNORECASE)
 
 
 def _read(path: Path) -> str:
@@ -133,10 +147,19 @@ def _inside(root: Path, source: str) -> Path | None:
     return path
 
 
-def _handouts(root: Path) -> list[str]:
+def _child_dirs(root: Path) -> list[Path]:
+    children = []
+    for child in sorted(root.iterdir(), key=lambda item: item.name):
+        if not child.is_dir() or child.name.startswith(".") or child.name in _SKIP_PARTS:
+            continue
+        children.append(child)
+    return children
+
+
+def _files_under(root: Path, base: Path) -> list[str]:
     found = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
+    for path in sorted(base.rglob("*")):
+        if not path.is_file() or path.name.startswith("."):
             continue
         relative = path.relative_to(root)
         if any(part in _SKIP_PARTS or part.startswith(".") for part in relative.parts):
@@ -145,7 +168,131 @@ def _handouts(root: Path) -> list[str]:
     return found
 
 
+def _script_dir(path: Path) -> bool:
+    return any(
+        item.is_file() and item.suffix.lower() in _SCRIPT_SUFFIXES
+        for item in path.rglob("*")
+    )
+
+
+def _build_directory(children: list[Path]) -> Path | None:
+    for child in children:
+        if child.name.lower() == "build":
+            return child
+
+    optional = [
+        child for child in children
+        if child.name.lower() in _OPTIONAL_BUILD and _script_dir(child)
+    ]
+    if len(optional) == 1:
+        return optional[0]
+    return None
+
+
+def _loose_handouts(root: Path, build: Path | None) -> list[str]:
+    found = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        relative = path.relative_to(root)
+        if any(part in _SKIP_PARTS or part.startswith(".") for part in relative.parts):
+            continue
+        if path.parent == root and path.name.lower() in _META_NAMES:
+            continue
+        if build is not None:
+            try:
+                path.relative_to(build)
+            except ValueError:
+                pass
+            else:
+                continue
+        found.append(relative.as_posix())
+    return found
+
+
+def _readme(root: Path) -> Path | None:
+    for path in root.iterdir():
+        if path.is_file() and path.name.lower() in {"readme", "readme.md"}:
+            return path
+    return None
+
+
+def _classify_static(root: Path) -> dict:
+    """Build inputs, the player handout, and any handout directory that still needs a choice."""
+    children = _child_dirs(root)
+    build = _build_directory(children)
+    handout_dirs = [
+        child for child in children
+        if child.name.lower() in _HANDOUT_NAMES and child != build
+    ]
+    sets = {child.name: _files_under(root, child) for child in handout_dirs}
+    if len(handout_dirs) == 1:
+        handouts = sets[handout_dirs[0].name]
+        choices: list[str] = []
+        sets = {}
+    elif len(handout_dirs) > 1:
+        handouts = []
+        choices = [child.name for child in handout_dirs]
+    else:
+        handouts = _loose_handouts(root, build)
+        choices = []
+        sets = {}
+    if not handouts and not choices:
+        readme = _readme(root)
+        if readme is not None:
+            handouts = [readme.relative_to(root).as_posix()]
+    inputs = _files_under(root, build) if build is not None else []
+    return {
+        "build_dir":      build.name if build is not None else "",
+        "build_inputs":   inputs,
+        "build_scripts":  [item for item in inputs if Path(item).suffix.lower() in _SCRIPT_SUFFIXES],
+        "handouts":       handouts,
+        "handout_choices": choices,
+        "handout_sets":   sets,
+    }
+
+
+def _flag_section(text: str) -> str | None:
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if _FLAG_HEADING.match(line.strip()):
+            start = index + 1
+            break
+    if start is None:
+        return None
+    body = []
+    for line in lines[start:]:
+        if re.match(r"^#{1,6}\s+", line):
+            break
+        body.append(line)
+    return "\n".join(body)
+
+
+def _example_literal(literal: str) -> bool:
+    """A format reminder, not the flag the player submits."""
+    match = CANDIDATE_RE.fullmatch(literal)
+    if match is None:
+        return False
+    body = match.group(2).lower()
+    return body == "flag" or "nama_tempat" in body
+
+
+def _real_literal(text: str) -> str:
+    for match in CANDIDATE_RE.finditer(text):
+        literal = match.group(0)
+        if not _example_literal(literal):
+            return literal
+    return ""
+
+
 def _flag_text(root: Path) -> str:
+    readme = _readme(root)
+    if readme is not None:
+        section = _flag_section(_read(readme))
+        if section is not None:
+            return _real_literal(section)
+
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in {".md", ".txt"}:
             continue
@@ -190,16 +337,15 @@ def inspect(root: Path) -> dict:
     compose_path = _compose_file(root)
     dockerfile = root / "Dockerfile"
     if compose_path is None and not dockerfile.is_file():
-        handouts = _handouts(root)
-        if handouts:
+        classified = _classify_static(root)
+        if classified["handouts"] or classified["handout_choices"] or classified["build_inputs"]:
             report["kind"] = "static"
-            report["handouts"] = handouts
-            text = _flag_text(root)
+            report.update(classified)
             report["flag"] = {
                 "path":     "",
                 "type":     "static",
                 "service":  "",
-                "content":  text,
+                "content":  _flag_text(root),
             }
         return report
 

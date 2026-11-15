@@ -20,6 +20,9 @@ def fail(message: str, **extra) -> None:
 
 
 def review(findings: list[dict], **extra) -> None:
-    body = {"status": "review", "findings": findings}
+    from hg.convert.finding import annotate
+
+    prepared = [annotate(item) if isinstance(item, dict) else item for item in findings]
+    body     = {"status": "review", "findings": prepared}
     body.update(extra)
     raise CommandExit(2, body)
