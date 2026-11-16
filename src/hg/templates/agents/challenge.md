@@ -1,6 +1,11 @@
 # Conversion
 
-This directory is one challenge. It was written by `hg challenge convert` or `hg contest convert`. Continue the conversion from here. Do not load a convert skill to do that. The program writes the first `challenge.yaml` and Dockerfiles. Do not edit those files to skip a finding. Do not edit the parent `contest.yaml`, contest README, inventory, or contest draft. Do not hand-edit `build.fromDigest`.
+This directory is one challenge. It was written by `hg challenge convert` or `hg contest convert`. Continue the conversion from the generated state. DO not restart the initial conversion or load a convert skill to repeat decisions already made by the program. Follow the recorded decisions and continue from the generated scaffold.
+
+The program writes the first `challenge.yaml` and Dockerfiles. Do not edit those files to skip a finding. Do not edit the parent `contest.yaml`, contest README, inventory, or contest draft.
+
+You own only this challenge directory. If this challenge belongs to a contest, the contest coordinator owns contest-level decisions and validation. Do not edit sibling challenge directories or parent contest files.
+
 
 ## Source
 
@@ -8,7 +13,9 @@ The original challenge is `.hg/convert/snapshot` in this directory. Read it from
 
 `.hg/run.json` is a local run. Releasing the snapshot does not remove it.
 
-`hg challenge convert --release` removes `.hg/convert` only. Run it after `hg challenge verify` exits 0. Stop after this challenge is released. The contest directory owns the contest lint and the contest release.
+Do not release this challenge's snapshot independently when it belongs to a contest. The contest coordinator owns aggregate release. For a standalone conversion, release only when the user explicitly authorizes it and the applicable completion checks have passed.
+
+The release command removes `.hg/convert` only:
 
 ```sh
 hg challenge convert --release --id <slug> --dest <contest>
@@ -24,7 +31,9 @@ Keep the original source immutable. A missing author, date, points, flag, digest
 
 ## Exit 2
 
-The scaffold command prints one JSON object. Exit 2 writes no `challenge.yaml` for this challenge. The snapshot and `decision.draft.json` are in `.hg/convert`. The JSON field `decision` is the draft path. Answer findings only in this directory's draft. A blank `""` or `null` is not an answer. Resume reads it when `--decision` is omitted. `--decision` uses that file instead. This does not copy the source again. Five resumes is the bound. The same finding code on the next resume ends this challenge.
+The scaffold command prints one JSON object. Exit 2 writes no `challenge.yaml` for this challenge. The snapshot and `decision.draft.json` are in `.hg/convert`. The JSON field `decision` is the draft path. 
+
+Answer findings only in this directory's draft. A blank `""` or `null` is not an answer. Resume reads it when `--decision` is omitted. `--decision` uses that file instead. This does not copy the source again. 
 
 ```sh
 hg challenge convert --resume --id <slug> --dest <contest>
@@ -69,7 +78,7 @@ hg challenge lint
 hg challenge build
 ```
 
-This path ends at lint, or at lint and build when the handout script was replaced. Leave `hg challenge verify` until the solver and writeup section says to run it.
+This path ends when lint passes, or when lint and build pass if the handout script was replaced. This is implementation porting completion, not necessary full challenge verification. Leave `hg challenge verify` until the solver and writeup section says to run it.
 
 ### Instance
 
@@ -98,4 +107,20 @@ When the instruction asks, follow the `hg-solve` skill for each named file and l
 
 `hg challenge verify` runs only after both files are real. For a static challenge it is strict lint, the handout script when `scripts.build` is set, and the solver. It does not start a container. For an instance it is strict lint, the image build, run, and the solver, then it removes the instance. A static check is `hg challenge verify`. An instance check is `hg challenge run`, then `hg challenge solve`, then `hg challenge verify`.
 
+If solver and writeup work was not requested, report that full verification was not performed rather than creating either file to satisfy the verification gate.
+
 Instance `build`, `run`, and `verify` for different ids may run together. Two tests of the same id stay serial, because container and network names come from that id.
+
+## Completion report
+
+When the challenge belongs to a contest, report the result to the contest coordinator. Include:
+
+- Challenge ID and directory.
+- Conversion outcome: accepted, stopped, or blocked.
+- Whether all challenge-level findings were resolved.
+- Whether implementation porting is complete.
+- Which checks passed: lint, build, run, and verify, as applicable.
+- Whether solver and writeup work was requested and completed.
+- Any unresolved source facts, unsupported features, or blockers.
+
+Do not report a challenge as fully verified unless `hg challenge verify` passed. Do not release the snapshot; the contest coordinator owns aggregate release.

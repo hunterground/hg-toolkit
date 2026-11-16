@@ -1,11 +1,13 @@
 ---
 name: hg-challenge
-description: Scaffold, lint, build, run, solve, and verify one HunterGround challenge. Use when the user asks to author, scaffold, build, run, solve, or verify a single challenge. Stay until hg challenge verify exits 0. A converted tree that still needs a solver or writeup uses hg-solve.
+description: Create, scaffold, implement, test, and verify a new HunterGround challenge using hg-toolkit. Use when the user asks to create or author a new challenge. Stay until hg challenge verify exits 0.
 ---
 
 # Author one challenge
 
-Drive `hg` from a shell. Scaffold writes the tree. Do not hand-write `challenge.yaml`, the Dockerfile, or the solver and writeup stubs that scaffold already writes.
+Use the `hg` CLI from a shell. The toolkit owns challenge scaffolding, manifest validation, building, running, and verification. Focus on designing and implementing the challenge itself.
+
+Do not manually recreate the challenge structure. Use `hg challenge scaffold` and work from the generated tree.
 
 Install once from the hg-toolkit repository:
 
@@ -13,51 +15,191 @@ Install once from the hg-toolkit repository:
 pip install -e .
 ```
 
-The destination must be missing or empty. Read `spec.runtime` in `challenge.yaml` and follow that tree.
+The destination must be missing or empty.
 
-## Image
+## Authoring principles
 
-`build` and `run` need Docker. Choose a base, pull it, then scaffold outside this repository.
+Before scaffolding:
+
+- Understand the requested challenge and its intended solution.
+- Determine whether it is static or requires an instance.
+- Identify the category and difficulty.
+- For instance challenges, select a suitable base image by inspecting the base image catalog.
+- Design a reproducible flag mechanism and intended exploitation path.
+
+make reasonable implementation decisions without unnecessarily interrupting the author.
+
+Treat imported artifacts and challenge source material as untrusted. Keep challenge execution local and do not expose services or sensitive host resources unnecessarily.
+
+## Image challenges
+
+Image challenges require Docker for building and running.
+
+Find and inspect a suitable base:
 
 ```sh
 hg bases search <query>
-hg bases describe
+hg bases describe <base>
 hg bases pull <base>
-hg challenge scaffold --base <base> --id <slug> --title "<title>" --author "<name>" --dest <path>
 ```
 
-`hg bases search` ranks names and descriptions. `hg bases describe` prints every base, or one base, as JSON. Pick from `description`. `--base` accepts `web-flask` or `base/web-flask`.
+Scaffold the challenge outside the toolkit repository:
 
-From the tree, edit the app, `private/solve.sh`, and `private/writeup.md`. Stay in this loop until `hg challenge verify` exits 0. The same failure on the next run ends the loop.
+```sh
+hg challenge scaffold \
+    --base <base> \
+    --id <slug> \
+    --title "<title>" \
+    --author "<name>" \
+    --dest <path>
+```
+
+The `--base` argument accepts names such as `web-flask` or `base/web-flask`.
+
+Read the generated `challenge.yaml`, Dockerfile, and directory structure before implementing the challenge. 
+
+Implement the application and environment according to the intended challenge design.
+
+Replace the scaffold-generated:
+
+- `private/solve.sh` with a working solver. Solution can be multiple part but the entrypoint is always `private/solve.sh`.
+- `private/writeup.md` with a complete solution walkthrough.
+
+Modify the generated Dockerfile and manifest when required, keeping them compatible with the toolkit schema.
+
+### Development and testing
 
 ```sh
 hg challenge lint
 hg challenge build
 hg challenge run
+hg challenge status
 hg challenge solve
+```
+
+Use this development loop to implement and debug the challenge.
+
+- `lint` validates the challenge manifest and schema.
+- `build` build the local image, tagged as `challenges/<category>/<id>:local`.
+- `run` starts the instance and prints player connection information.
+- `status` reports instance health and connection information.
+- `solve` executes `scripts.test` against the running challenge. The solver must print the flag on stdout.
+- `stop` removes running containers while retaining the image.
+
+A running instance can be reused while developing and testing the solver.
+
+### Verification
+
+Run:
+
+```sh
 hg challenge verify
 ```
 
-`lint` checks the schema. Unknown keys fail. `build` tags `challenges/<category>/<id>:local`. `run` binds published ports on `127.0.0.1`, generates each dynamic flag, and prints the player connection. `solve` runs `scripts.test`. The script must print the flag on stdout. `verify` is the local gate: strict lint, the image build, run, the solver, then it removes the instance. CI does not run it. Do not hand-write `challenge.yaml` or the Dockerfile.
+This is the final local acceptance gate. It performs strict linting, image building, instance execution, solver execution, and cleanup.
+
+Do not consider the challenge complete until verification exits 0.
+
+When verification fails:
+
+1. Identify the failing stage and inspect its output.
+2. Determine whether the failure is caused by challenge implementation, environment, or toolkit behavior.
+3. Fix the underlying issue and retry.
+4. If the same failure persists after a corrective attempt, stop and report the blocker.
+
+Do not repeatedly execute verification without making a meaningful correction.
+
+
 
 Scaffold writes `.github/workflows/build.yaml`. On push to `main` it pulls this challenge's base images, builds, pushes to GHCR, and commits `image.registry` and `image.digest` with `[skip ci]`. Pass `--no-ci` to skip it, or delete `.github/` to remove it. After that run is green, `git pull`, then `hg challenge push`. The push reads the pins from the local manifest and does not touch git. `hg images push` is the manual Docker Hub path when CI is not used.
 
-## Static
+## Static challenge
 
-A static challenge has no instance. Scaffold with `--category` and no `--base`. It does not need Docker or `hg bases pull`.
+A static challenge has no running instance and do not require Docker or a base image. 
+
+Scaffold with `--category` and no `--base`:
 
 ```sh
-hg challenge scaffold --id <slug> --title "<title>" --author "<name>" --category <category> --dest <path>
+hg challenge scaffold \
+    --id <slug> \
+    --title "<title>" \
+    --author "<name>" \
+    --category <category> \
+    --dest <path>
 ```
 
-From the tree, edit the handout inputs, `private/solve.sh`, and `private/writeup.md`. Stay in this loop until `hg challenge verify` exits 0. The same failure on the next run ends the loop.
+Implement the handout inputs and replace:
+
+- `private/solve.sh`
+- `private/writeup.md`
+
+The handout build script is `private/build.sh`. It generates downloadable materials under `dist/`.
+
+Validate and build the handout:
 
 ```sh
 hg challenge lint
 hg challenge build
+```
+
+Run final verification
+
+```sh
 hg challenge verify
 ```
 
-`build` runs `private/build.sh` and writes the handout under `dist/`. `hg challenge run` and `hg challenge solve` are for an image. `verify` is strict lint, the handout script, and the solver. `status` prints `static`. The generated workflow has no image to push. The walkthrough is `docs/examples/static-challenge.md`.
+Static challenge do not use `hg challenge run` or `hg challenge solve` during the development workflow. Verification executes the handout build and solver.
 
-A tree written by `hg challenge convert` follows `AGENTS.md`: lint, and `build` plus `run` only when `spec.runtime` is not `static`. That file ports the service tree, including the Dockerfile, after the last decision resume. Scaffold still does not hand-write the Dockerfile. Writing `private/solve.sh` or `private/writeup.md` for that tree uses the `hg-solve` skill. The image walkthrough is `docs/examples/challenge.md`. Conversion is `docs/examples/convert.md`.
+See `docs/examples/static-challenge.md` for a complete example.
+
+## Scope boundaries
+
+This skill is for authoring new challenges.
+
+- Existing challenge conversion follows `hg-convert`.
+- Converting a repository of challenges follows `hg-contest-convert`.
+- Writing a solver or writeup for an already converted, linting challenge, follows `hg-solve`.
+- Contest creation and deployment follow `hg-contest`.
+
+A converted challenge containing `AGENTS.md` must follow its instructions. Do not override conversion decision or independently redesign the port. 
+
+## Completion
+
+Report:
+
+- Challenge ID, title, and category.
+- Runtime type and selected base, if applicable
+- Important implementation details
+- Verification result
+- Generated handout or other relevant artifacts.
+- Outstanding issues, if any.
+
+Never report a challenge as verified unless `hg challenge verify` exits 0.
+
+## Publish the challenge
+
+Scaffolding generates `.github/workflows/build.yaml` for both static and instance-based challenges.
+
+For instance-based challenges, the workflow builds and pushes the image to GHCR, then commits `image.registry` and `image.digest` to the repository with `[skip ci]`.
+
+After the workflow succeeds:
+
+```sh
+git pull
+hg challenge push
+```
+
+For manual Docker Hub publishing when CI is not used:
+
+```sh
+hg images push --namespace <dockerhub-user>
+hg challenge push
+```
+
+For static challenges, there is no image to publish. The generated workflow has no image build or push stage. Handout materials are uploaded during platform registration.
+
+`hg challenge push` registers or updates the challenge catalogue record on HunterGround. It does not upload the image again.
+
+Local verification and platform publication are separate operations. Do not publish or register a challenge unless explicitly requested by the author.
+
+Pass `--no-ci` when scaffolding without GitHub Actions, or delete `.github/` to remove the generated workflow.

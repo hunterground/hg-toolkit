@@ -1016,7 +1016,7 @@ def test_https_requests_verify_against_the_bundled_ca_store(monkeypatch):
     captured = _capture_context(monkeypatch)
 
     with pytest.raises(ToolError, match="could not reach"):
-        urllib_transport("POST", "https://hntr-backend.archonlabs.id/x", {}, b"{}")
+        urllib_transport("POST", "https://api.hunterground.io/x", {}, b"{}")
 
     context = captured["context"]
     assert isinstance(context, ssl.SSLContext)

@@ -10,7 +10,7 @@ import os
 
 # The production HunterGround API origin. Swap this one line when the
 # platform moves to its production host.
-DEFAULT_API_ORIGIN = "https://hntr-backend.archonlabs.id"
+DEFAULT_API_ORIGIN = "https://api.hunterground.io"
 
 # A password login stores a staff session. An API token login stores the
 # long-lived hgt_ secret and does not have an email on this machine.
