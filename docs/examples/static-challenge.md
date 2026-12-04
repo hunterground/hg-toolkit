@@ -162,3 +162,5 @@ hg challenge push
 `push` creates or updates the catalogue record and uploads `dist/handout.txt`. The record has `requires_instance: false` and `flag_mode: static`. The flag sent is `flag{static-note}`. A new challenge stays a draft. `--publish` sets the status to published. Pass no `--image`.
 
 `hg challenge material` uploads the handout again after the record exists.
+
+A handout up to 25 MB is sent in one request. A larger one, up to 10 GB, is sent straight to storage in 64 MB parts and the command prints each part as it lands. A part that fails is sent again without restarting the others. If the upload cannot finish, it is aborted and nothing is attached; run the command again to start over. Several `spec.files` are zipped first, so the zip is what the limit applies to.
