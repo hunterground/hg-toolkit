@@ -3,7 +3,9 @@
 from datetime       import datetime
 from pathlib        import Path
 from urllib.parse   import quote
-from hg.api         import Client, NotFound
+from collections.abc import Callable
+from dataclasses    import dataclass
+from hg.api         import Client, NotFound, put_part
 from hg.catalog     import CATEGORIES
 from hg.compose     import load_compose, parse_services
 from hg.errors      import ToolError
@@ -12,12 +14,18 @@ from hg.lint        import load_manifest
 from hg.scaffold    import WRITEUP
 import io
 import re
+import tempfile
+import time
 import uuid
 import zipfile
 
 DIFFICULTY       = {"easy": 3, "medium": 6, "hard": 9}
 FLAG_TEMPLATE    = template(DEFAULT_PREFIX)
 MAX_UPLOAD_BYTES = 25 << 20
+# Above MAX_UPLOAD_BYTES the handout goes straight to the bucket in parts.
+MAX_LARGE_BYTES  = 10 << 30
+PART_ATTEMPTS    = 4
+PART_BACKOFF     = 2.0
 MAX_HINTS        = 4
 # Fields the contest manifest does not own. An update replaces the row, so
 # these are copied from the current record instead of being zeroed.
@@ -267,7 +275,8 @@ def _name_without_tag(name: str) -> str:
     return body[: slash + 1 + last.rfind(":")]
 
 
-def _files_from_tree(root: Path) -> tuple[str, bytes, str]:
+def _tree_payloads(root: Path) -> tuple[str, list[tuple[str, Path]]]:
+    """Return the challenge slug and the `source: build` files named in spec.files."""
     manifest = load_manifest(root)
     metadata, spec = _parts(manifest)
     files = spec.get("files")
@@ -295,7 +304,11 @@ def _files_from_tree(root: Path) -> tuple[str, bytes, str]:
         if not path.is_file():
             raise ToolError(f"missing dist/{name}")
         payloads.append((name, path))
+    return _slug(metadata), payloads
 
+
+def _files_from_tree(root: Path) -> tuple[str, bytes, str]:
+    slug, payloads = _tree_payloads(root)
     if len(payloads) == 1:
         name, path = payloads[0]
         return name, path.read_bytes(), "application/octet-stream"
@@ -304,7 +317,48 @@ def _files_from_tree(root: Path) -> tuple[str, bytes, str]:
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, path in payloads:
             archive.write(path, arcname=name)
-    return f"{_slug(metadata)}-handout.zip", buffer.getvalue(), "application/zip"
+    return f"{slug}-handout.zip", buffer.getvalue(), "application/zip"
+
+
+@dataclass
+class Handout:
+    """A handout as a file on disk, so a large one is never held in memory."""
+    name:           str
+    path:           Path
+    size:           int
+    content_type:   str
+    temporary:      bool = False
+
+    def discard(self) -> None:
+        if self.temporary:
+            self.path.unlink(missing_ok=True)
+
+
+def _handout_file(root: Path, file: Path | None) -> Handout:
+    """Resolve the handout to one file. Several spec.files are zipped into a temporary file."""
+    if file is not None:
+        path = file.expanduser()
+        if not path.is_file():
+            raise ToolError(f"no handout file at {path}")
+        name = path.name
+        content_type = "application/zip" if name.lower().endswith(".zip") else "application/octet-stream"
+        return Handout(name, path, path.stat().st_size, content_type)
+
+    slug, payloads = _tree_payloads(root)
+    if len(payloads) == 1:
+        name, path = payloads[0]
+        return Handout(name, path, path.stat().st_size, "application/octet-stream")
+
+    with tempfile.NamedTemporaryFile(prefix="hg-handout-", suffix=".zip", delete=False) as handle:
+        target = Path(handle.name)
+    try:
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, path in payloads:
+                archive.write(path, arcname=name)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return Handout(f"{slug}-handout.zip", target, target.stat().st_size, "application/zip", temporary=True)
 
 
 def _rfc3339(value: str, field: str) -> datetime:
@@ -709,14 +763,16 @@ def push_challenge(
 
 
 def upload_handout(
-    client: Client,
-    root:   Path,
-    file:   Path | None = None,
+    client:     Client,
+    root:       Path,
+    file:       Path | None = None,
+    *,
+    progress:   Callable[[int, int], None] | None = None,
 ) -> tuple[str, int] | None:
     """Upload the handout when the tree has `spec.files` or `--file` names one."""
     if file is None and not _has_handout(root):
         return None
-    return push_material(client, root, file)
+    return push_material(client, root, file, progress=progress)
 
 
 def handout_bytes(root: Path, file: Path | None) -> tuple[str, bytes, str]:
@@ -740,24 +796,131 @@ def handout_bytes(root: Path, file: Path | None) -> tuple[str, bytes, str]:
     return name, data, content_type
 
 
-def push_material(client: Client, root: Path, file: Path | None = None) -> tuple[str, int]:
+def push_material(
+    client:     Client,
+    root:       Path,
+    file:       Path | None = None,
+    *,
+    progress:   Callable[[int, int], None] | None = None,
+) -> tuple[str, int]:
+    """
+    Upload the handout and return its name and size.
+
+    Up to MAX_UPLOAD_BYTES it is one form upload through the platform. Above
+    that it is sent to the bucket in parts, and `progress(done, total)` is
+    called after each part.
+    """
     manifest = load_manifest(root)
     metadata, _spec = _parts(manifest)
     slug = quote(_slug(metadata), safe="")
-    name, data, content_type = handout_bytes(root, file)
+    handout = _handout_file(root, file)
     try:
-        client.request("GET", f"/api/v1/admin/challenges/{slug}")
-    except NotFound as exc:
-        raise ToolError("challenge is not on the platform; run hg challenge push first") from exc
+        if handout.size == 0:
+            raise ToolError("handout is empty")
+        if handout.size > MAX_LARGE_BYTES:
+            raise ToolError(
+                f"handout is {handout.size} bytes; the platform limit is {MAX_LARGE_BYTES} bytes"
+            )
+        if any(char in handout.name for char in ('"', "\r", "\n")):
+            raise ToolError(f"attachment name {handout.name!r} cannot be sent")
 
-    payload, mime = encode_multipart(name, data, content_type)
-    client.request(
+        try:
+            client.request("GET", f"/api/v1/admin/challenges/{slug}")
+        except NotFound as exc:
+            raise ToolError("challenge is not on the platform; run hg challenge push first") from exc
+
+        if handout.size > MAX_UPLOAD_BYTES:
+            _push_in_parts(client, slug, handout, progress)
+            return handout.name, handout.size
+
+        payload, mime = encode_multipart(handout.name, handout.path.read_bytes(), handout.content_type)
+        client.request(
+            "POST",
+            f"/api/v1/admin/challenges/{slug}/attachment",
+            body         = payload,
+            content_type = mime,
+        )
+        return handout.name, handout.size
+    finally:
+        handout.discard()
+
+
+def _push_in_parts(
+    client:     Client,
+    slug:       str,
+    handout:    Handout,
+    progress:   Callable[[int, int], None] | None,
+) -> None:
+    """
+    Send a large handout straight to the bucket, one part at a time.
+
+    The platform opens the upload and signs one URL per part; the bytes never
+    pass through it. A part that fails is sent again on a fresh URL, without
+    restarting the parts already stored. If the upload cannot finish it is
+    aborted, so its parts do not stay in the bucket.
+    """
+    base = f"/api/v1/admin/challenges/{slug}/attachment/uploads"
+    opened = client.request(
         "POST",
-        f"/api/v1/admin/challenges/{slug}/attachment",
-        body         = payload,
-        content_type = mime,
+        base,
+        json_body = {
+            "filename":     handout.name,
+            "size":         handout.size,
+            "content_type": handout.content_type,
+        },
     )
-    return name, len(data)
+    if not isinstance(opened, dict):
+        raise ToolError("upload open response was empty")
+
+    upload_id = opened.get("upload_id")
+    part_size = opened.get("part_size")
+    count     = opened.get("part_count")
+    if not isinstance(upload_id, str) or not upload_id:
+        raise ToolError("upload open response did not include an upload_id")
+    if not isinstance(part_size, int) or isinstance(part_size, bool) or part_size <= 0:
+        raise ToolError("upload open response did not include a part_size")
+    if count != -(-handout.size // part_size):
+        raise ToolError("upload open response has a part_count that does not match the file")
+
+    upload = f"{base}/{quote(upload_id, safe='')}"
+    try:
+        parts: list[dict] = []
+        with handout.path.open("rb") as source:
+            for number in range(1, count + 1):
+                data = source.read(part_size)
+                if not data:
+                    raise ToolError(f"{handout.name} changed size while it was being uploaded")
+                etag = _send_part(client, upload, number, data)
+                parts.append({"part_number": number, "etag": etag})
+                if progress is not None:
+                    progress(number, count)
+            if source.read(1):
+                raise ToolError(f"{handout.name} changed size while it was being uploaded")
+
+        client.request("POST", f"{upload}/complete", json_body={"parts": parts})
+    except BaseException:
+        try:
+            client.request("DELETE", upload)
+        except ToolError:
+            pass
+        raise
+
+
+def _send_part(client: Client, upload: str, number: int, data: bytes) -> str:
+    """Sign and send one part, trying again on a fresh URL when storage fails."""
+    last: ToolError | None = None
+    for attempt in range(1, PART_ATTEMPTS + 1):
+        signed = client.request("POST", f"{upload}/parts", json_body={"part_number": number})
+        url = signed.get("url") if isinstance(signed, dict) else None
+        if not isinstance(url, str) or not url:
+            raise ToolError(f"part {number} was signed without a url")
+        try:
+            return put_part(url, data)
+        except ToolError as exc:
+            last = exc
+            if attempt < PART_ATTEMPTS:
+                time.sleep(PART_BACKOFF * attempt)
+    raise ToolError(f"part {number} failed after {PART_ATTEMPTS} attempts: {last}")
 
 
 def encode_multipart(name: str, data: bytes, content_type: str) -> tuple[bytes, str]:

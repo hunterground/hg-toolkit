@@ -27,6 +27,8 @@ import certifi
 
 
 Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, bytes]]
+# One part is up to 64 MB sent from wherever the author is sitting.
+PART_TIMEOUT = 900
 
 # core-backend marks a long-lived pipeline token with this prefix. The staff
 # list shows the prefix plus the next six characters, and nothing more.
@@ -112,6 +114,35 @@ def urllib_transport(method: str, url: str, headers: dict[str, str], body: bytes
         return exc.code, exc.read()
     except urllib.error.URLError as exc:
         raise ToolError(f"could not reach {url}: {exc.reason}") from exc
+
+
+def put_part(url: str, data: bytes) -> str:
+    """
+    PUT one part of a large handout to its signed bucket URL; return its ETag.
+
+    The URL is the whole credential, so this sends no Authorization header:
+    the platform token has no business reaching the storage provider.
+    """
+    request = urllib.request.Request(
+        url,
+        data    = data,
+        headers = {"Content-Length": str(len(data))},
+        method  = "PUT",
+    )
+    context = _tls_context() if url.lower().startswith("https:") else None
+    try:
+        with urllib.request.urlopen(request, timeout=PART_TIMEOUT, context=context) as response:
+            response.read()
+            etag = response.headers.get("ETag", "")
+    except urllib.error.HTTPError as exc:
+        raise ToolError(f"storage answered HTTP {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        reason = getattr(exc, "reason", None) or exc
+        raise ToolError(f"could not reach storage: {reason}") from exc
+
+    if not etag:
+        raise ToolError("storage accepted the part without an ETag")
+    return etag
 
 
 class Client:
