@@ -19,6 +19,7 @@ _LABEL_CAP = 36
 # in the order its first command was registered.
 _SECTION_ORDER = (
     "Account",
+    "Toolkit",
     "Images",
     "Challenges",
     "Contests",

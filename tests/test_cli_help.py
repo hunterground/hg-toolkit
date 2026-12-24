@@ -12,6 +12,8 @@ LEAF_COMMANDS = [
     (["login"],  "Sign in with a password or store an API token."),
     (["logout"], "Sign out and remove the stored token."),
     (["whoami"], "Show the signed-in account."),
+    (["version"], "Show the toolkit version."),
+    (["doctor"], "Check local authoring prerequisites and environment."),
     (["bases", "list"], "List the base images this toolkit knows."),
     (["bases", "describe"], "Print one base, or every base, as JSON."),
     (["bases", "search"], "Rank bases by a query against the name and the description."),
