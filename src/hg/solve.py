@@ -17,6 +17,7 @@ which also proves the graph is live.
 from collections.abc    import Callable
 from dataclasses        import dataclass, field
 from pathlib            import Path
+from hg.build           import build_challenge
 from hg.errors          import ToolError
 from hg.lint            import require_lint
 from hg.run             import (
@@ -32,6 +33,7 @@ import subprocess
 
 
 Solve = Callable[[Path, dict[str, str]], tuple[int, str]]
+DEFAULT_SOLVER_TIMEOUT = 120.0
 
 
 @dataclass(frozen=True)
@@ -311,30 +313,48 @@ def run_solver(
     env:        dict[str, str],
     rel:             str,
     solve:      Solve           | None = None,
-) -> tuple[int, str]:
+    *,
+    timeout:    float           | None = None,
+) -> tuple[int, str, str, bool]:
     script = (root / rel).resolve()
     if solve is not None:
-        return solve(script, env)
+        try:
+            result = solve(script, env)
+        except TypeError:
+            result = solve(script, env)  # legacy signature
+        if isinstance(result, tuple) and len(result) == 4:
+            code, out, err, timed_out = result
+            return int(code), str(out), str(err), bool(timed_out)
+        code, out = result
+        return int(code), str(out), "", False
     if not script.is_file():
         raise ToolError(f"solver script not found: {rel}")
-    completed = subprocess.run(
-        ["sh", str(script)],
-        cwd   = root,
-        env   = env,
-        text  = True,
-        check = False,
-        capture_output = True,
-    )
-    return completed.returncode, completed.stdout
+    try:
+        completed = subprocess.run(
+            ["sh", str(script)],
+            cwd   = root,
+            env   = env,
+            text  = True,
+            check = False,
+            capture_output = True,
+            timeout = timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout if isinstance(exc.stdout, str) else (exc.stdout.decode("utf-8", errors="replace") if exc.stdout else "")
+        err = exc.stderr if isinstance(exc.stderr, str) else (exc.stderr.decode("utf-8", errors="replace") if exc.stderr else "")
+        return 124, out, err, True
+    return completed.returncode, completed.stdout, completed.stderr, False
 
 
 @dataclass(frozen=True)
 class SolveOutcome:
-    env:        SolveEnv
+    env:        SolveEnv | None
     code:            int
     stdout:          str
     ok:              bool
     warnings:   tuple[str, ...] = field(default_factory=tuple)
+    stderr:          str = ""
+    timed_out:       bool = False
 
 
 def solve_challenge(
@@ -348,6 +368,7 @@ def solve_challenge(
     read_port:  PortReader                       | None = None,
     read_file:  Callable[[str, str], str | None] | None = None,
     check:      bool           = True,
+    timeout:    float | None = None,
 ) -> SolveOutcome:
     """Run the solver against the live graph and report whether it found the flag."""
     data = require_lint(root)
@@ -355,6 +376,14 @@ def solve_challenge(
     target = script or spec.get("scripts", {}).get("test")
     if not isinstance(target, str) or not target:
         raise ToolError("no solver script given and spec.scripts.test is not set")
+
+    if spec.get("runtime") == "static":
+        # Static challenges have no running graph; build handout then run solver.
+        build_challenge(root)
+        logic = spec.get("logic") or "any"
+        code, stdout, stderr, timed_out = run_solver(root, os.environ.copy(), target, solve, timeout=timeout)
+        ok = (not timed_out) and code == 0 and solver_matches(stdout, spec.get("flags") or [], {}, logic)
+        return SolveOutcome(None, code, stdout, ok, (), stderr, timed_out)
 
     env_spec = plan_solve(
         root,
@@ -370,8 +399,8 @@ def solve_challenge(
 
     logic = spec.get("logic") or "any"
     injected = {flag.id: flag.content for flag in env_spec.flags}
-    code, stdout = run_solver(root, env_spec.env, target, solve)
-    if code != 0:
-        return SolveOutcome(env_spec, code, stdout, False, tuple(warnings))
+    code, stdout, stderr, timed_out = run_solver(root, env_spec.env, target, solve, timeout=timeout)
+    if timed_out or code != 0:
+        return SolveOutcome(env_spec, code, stdout, False, tuple(warnings), stderr, timed_out)
     ok = solver_matches(stdout, spec.get("flags") or [], injected, logic)
-    return SolveOutcome(env_spec, code, stdout, ok, tuple(warnings))
+    return SolveOutcome(env_spec, code, stdout, ok, tuple(warnings), stderr, timed_out)

@@ -3,7 +3,7 @@
     Test for linting the challenge
 """
 
-from hg.lint        import lint_challenge
+from hg.lint        import check_challenge, lint_challenge
 from hg.scaffold    import create_challenge
 import yaml
 
@@ -296,3 +296,133 @@ def test_lint_rejects_a_difficulty_out_of_range(tmp_path):
         _write_manifest(root, manifest)
         errors = lint_challenge(root)
         assert any("difficulty" in error for error in errors), value
+
+
+def test_lint_warns_on_script_hygiene_without_failing(tmp_path):
+    root = create_challenge(
+        challenge_id = "forensic-note-01",
+        dest         = tmp_path / "forensic-note-01",
+        category     = "forensic",
+    )
+    assert lint_challenge(root) == []
+    assert not [w for w in check_challenge(root).warnings if "scripts." in w]
+
+    solve = root / "private" / "solve.sh"
+    solve.chmod(0o644)
+    build = root / "private" / "build.sh"
+    build.write_text("mkdir -p dist\r\necho hi > dist/handout.txt\r\n", encoding="utf-8")
+
+    warnings = check_challenge(root).warnings
+    assert any("scripts.test" in w and "not executable" in w for w in warnings)
+    assert any("scripts.build" in w and "CRLF" in w for w in warnings)
+    assert any("scripts.build" in w and "no shebang" in w for w in warnings)
+    assert lint_challenge(root) == []
+
+
+def test_lint_warns_on_missing_empty_and_unlisted_dist_files(tmp_path):
+    root = create_challenge(
+        challenge_id = "forensic-note-01",
+        dest         = tmp_path / "forensic-note-01",
+        category     = "forensic",
+    )
+    dist = root / "dist"
+    dist.mkdir()
+    handout = dist / "handout.txt"
+
+    warnings = check_challenge(root).warnings
+    assert any("dist/handout.txt is missing" in w for w in warnings)
+
+    handout.write_text("handout\n", encoding="utf-8")
+    assert not [w for w in check_challenge(root).warnings if "dist/" in w]
+
+    handout.write_text("", encoding="utf-8")
+    assert any("dist/handout.txt is empty" in w for w in check_challenge(root).warnings)
+
+    handout.write_text("handout\n", encoding="utf-8")
+    (dist / "stray.txt").write_text("extra\n", encoding="utf-8")
+    (dist / ".DS_Store").write_text("ignore\n", encoding="utf-8")
+    warnings = check_challenge(root).warnings
+    assert any("dist/stray.txt is not listed in spec.files" in w for w in warnings)
+    assert not any(".DS_Store" in w for w in warnings)
+    assert lint_challenge(root) == []
+
+
+def test_lint_rejects_duplicate_and_unsafe_file_names(tmp_path):
+    root = create_challenge(
+        challenge_id = "forensic-note-01",
+        dest         = tmp_path / "forensic-note-01",
+        category     = "forensic",
+    )
+    manifest = _manifest(root)
+    manifest["spec"]["files"] = [
+        {"name": "handout.txt", "source": "build"},
+        {"name": "handout.txt", "source": "staging", "sha256": "ab" * 32},
+        {"name": "..", "source": "build"},
+    ]
+    _write_manifest(root, manifest)
+    errors = lint_challenge(root)
+    assert any("name 'handout.txt' is duplicated" in error for error in errors)
+    assert any("name '..' is not a file name" in error for error in errors)
+
+
+def test_lint_rejects_compose_from_digest_on_a_sidecar(tmp_path):
+    root = tmp_path / "web-xss-01"
+    (root / "services" / "web").mkdir(parents=True)
+    (root / "private").mkdir()
+    (root / "private" / "solve.sh").write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    (root / "services" / "web" / "Dockerfile").write_text(
+        "ARG BASE_WEB_NGINX_IMAGE=base/web-nginx:latest\nFROM ${BASE_WEB_NGINX_IMAGE}\n",
+        encoding="utf-8",
+    )
+    (root / "compose.yaml").write_text(
+        "\n".join([
+            "services:",
+            "  web:",
+            "    build: services/web",
+            "    image: challenges/web/web-xss-01",
+            "    labels:",
+            '      hg.port.http: "80"',
+            '  db:',
+            "    image: mysql@sha256:" + ("ab" * 32),
+        ]),
+        encoding="utf-8",
+    )
+    manifest = {
+        "apiVersion": "hg.challenge/v1",
+        "kind":       "Challenge",
+        "metadata": {
+            "id":          "web-xss-01",
+            "title":       "Reflected note",
+            "category":    "web",
+            "description": "A note.",
+            "difficulty":  3,
+            "author":      "ada",
+            "value":       100,
+            "state":       "hidden",
+            "version":     "1",
+        },
+        "spec": {
+            "runtime":  "container",
+            "spawn":    "compose",
+            "platform": ["linux/amd64", "linux/arm64"],
+            "flags": [
+                {
+                    "id":      "flag",
+                    "type":    "dynamic",
+                    "path":    "/app/flag.txt",
+                    "owner":   "nginx:nginx",
+                    "mode":    "0400",
+                    "service": "web",
+                }
+            ],
+            "scripts": {"test": "private/solve.sh"},
+            "compose": {
+                "fromDigest": {"db": "sha256:" + ("cd" * 32)},
+            },
+            "player": {"entry": "web.http", "connection": "{url}"},
+        },
+    }
+    _write_manifest(root, manifest)
+    errors = lint_challenge(root)
+    assert any("fromDigest['db'] is not a built compose service" in error for error in errors)
+

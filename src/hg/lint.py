@@ -56,6 +56,14 @@ class DockerfileInfo:
     final_instructions: list[str]      = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class LintResult:
+    """Hard errors and advisory warnings for one challenge tree."""
+
+    errors:   tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
 ## Helper Functions ------------------------------------------------------------
 def _logical_lines(text: str) -> list[str]:
     lines: list[str] = []
@@ -704,27 +712,94 @@ def _check_compose_users(
                 errors.append(f"{label}.gid requires a group")
 
 
-def _check_script(root: Path, raw: str, label: str, errors: list[str]) -> None:
+def _check_script(
+    root:     Path,
+    raw:      str,
+    label:    str,
+    errors:   list[str],
+    warnings: list[str] | None = None,
+) -> None:
     path = _relative_inside(root, raw)
     if path is None or not path.is_file():
         errors.append(f"{label} is missing")
+        return
+    if warnings is None:
+        return
+
+    if not path.stat().st_mode & 0o111:
+        warnings.append(f"{label} ({raw}) is not executable; run chmod +x {raw}")
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return
+    if b"\r\n" in data or b"\r" in data:
+        warnings.append(f"{label} ({raw}) has CRLF line endings")
+    if not data.split(b"\n", 1)[0].startswith(b"#!"):
+        warnings.append(f"{label} ({raw}) has no shebang")
 
 
-def _check_files(root: Path, spec: dict, errors: list[str]) -> None:
+def _check_dist(
+    root:        Path,
+    declared:    set[str],
+    build_files: list[str],
+    warnings:    list[str],
+) -> None:
+    """Static checks on the handout files under dist/ against spec.files."""
+    for name in build_files:
+        path = root / "dist" / name
+        if not path.is_file():
+            warnings.append(f"dist/{name} is missing; run hg challenge build")
+        elif path.stat().st_size == 0:
+            warnings.append(f"dist/{name} is empty")
+
+    dist = root / "dist"
+    if not dist.is_dir():
+        return
+    for path in sorted(dist.iterdir()):
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        if path.name not in declared:
+            warnings.append(f"dist/{path.name} is not listed in spec.files")
+
+
+def _check_files(
+    root:     Path,
+    spec:     dict,
+    errors:   list[str],
+    warnings: list[str] | None = None,
+) -> None:
     files = spec.get("files") or []
     if not isinstance(files, list):
         return
 
     needs_build = False
+    declared: set[str] = set()
+    build_files: list[str] = []
     for index, item in enumerate(files):
         if not isinstance(item, dict):
             continue
+
+        name = item.get("name")
+        valid_name = (
+            isinstance(name, str)
+            and name not in (".", "..")
+            and "/" not in name
+            and "\\" not in name
+        )
+        if isinstance(name, str):
+            if not valid_name:
+                errors.append(f"spec.files[{index}].name {name!r} is not a file name")
+            elif name in declared:
+                errors.append(f"spec.files[{index}].name {name!r} is duplicated")
+            declared.add(name)
 
         source = item.get("source")
         if source == "staging" and not re.fullmatch(r"[0-9a-f]{64}", item.get("sha256") or ""):
             errors.append(f"spec.files[{index}] source staging requires sha256")
         if source == "build":
             needs_build = True
+            if valid_name and isinstance(name, str):
+                build_files.append(name)
 
     if needs_build:
         if "build" not in (spec.get("scripts") or {}):
@@ -732,9 +807,12 @@ def _check_files(root: Path, spec: dict, errors: list[str]) -> None:
         elif not _relative_inside(root, spec["scripts"]["build"]):
             errors.append("scripts.build is missing")
         else:
-            _check_script(root, spec["scripts"]["build"], "scripts.build", errors)
+            _check_script(root, spec["scripts"]["build"], "scripts.build", errors, warnings)
         if not _gitignore_has_dist(root):
             errors.append("dist/ must be gitignored when a file source is build")
+
+    if warnings is not None:
+        _check_dist(root, declared, build_files, warnings)
 
 
 def _lint_image_members(
@@ -826,9 +904,15 @@ def _lint_compose(
     if not services:
         return
 
-    built    = [service for service in services if service.built]
-    multiple = len(built) > 1
-    names    = {service.name for service in services}
+    built       = [service for service in services if service.built]
+    multiple    = len(built) > 1
+    names       = {service.name for service in services}
+    built_names = {service.name for service in built}
+    digests     = compose.get("fromDigest") if isinstance(compose.get("fromDigest"), dict) else {}
+    for name in digests:
+        if name not in built_names:
+            errors.append(f"spec.compose.fromDigest[{name!r}] is not a built compose service")
+
     for service in services:
         if not MEMBER_RE.fullmatch(service.name):
             errors.append(f"compose service {service.name!r} must match {MEMBER_RE.pattern}")
@@ -1041,7 +1125,7 @@ def _strict(root: Path, data: dict, errors: list[str]) -> None:
         errors.append("state visible cannot change spec.files")
 
 
-def _semantic(root: Path, data: dict) -> list[str]:
+def _semantic(root: Path, data: dict, warnings: list[str]) -> list[str]:
     errors: list[str] = []
     metadata     = data["metadata"]
     challenge_id = metadata["id"]
@@ -1053,8 +1137,8 @@ def _semantic(root: Path, data: dict) -> list[str]:
     scripts = spec.get("scripts") if isinstance(spec.get("scripts"), dict) else {}
     test    = scripts.get("test")
     if isinstance(test, str):
-        _check_script(root, test, "scripts.test", errors)
-    _check_files(root, spec, errors)
+        _check_script(root, test, "scripts.test", errors, warnings)
+    _check_files(root, spec, errors, warnings)
     _scan_tree(root / "services", errors)
     _scan_tree(root / "hosts", errors)
 
@@ -1124,20 +1208,27 @@ def _semantic(root: Path, data: dict) -> list[str]:
 
 
 ## Main Functions ----------------------------------------------------------------------------------
-def lint_challenge(root: Path, *, strict: bool = False) -> list[str]:
+def check_challenge(root: Path, *, strict: bool = False) -> LintResult:
+    """Run every lint check and return errors and advisory warnings separately."""
     try:
         data = load_manifest(root)
     except ToolError as exc:
-        return [str(exc)]
+        return LintResult((str(exc),), ())
 
     schema_errors = _schema_errors(data)
     if schema_errors:
-        return schema_errors
+        return LintResult(tuple(schema_errors), ())
 
-    errors = _semantic(root, data)
+    errors:   list[str] = []
+    warnings: list[str] = []
+    errors.extend(_semantic(root, data, warnings))
     if strict:
         _strict(root, data, errors)
-    return errors
+    return LintResult(tuple(errors), tuple(warnings))
+
+
+def lint_challenge(root: Path, *, strict: bool = False) -> list[str]:
+    return list(check_challenge(root, strict=strict).errors)
 
 
 def require_lint(root: Path, *, strict: bool = False) -> dict:

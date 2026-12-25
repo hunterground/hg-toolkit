@@ -10,7 +10,7 @@ from hg.catalog     import CATEGORIES
 from hg.compose     import load_compose, parse_services
 from hg.errors      import ToolError
 from hg.flags       import DEFAULT_PREFIX, PREFIXES, template
-from hg.lint        import load_manifest
+from hg.lint        import _relative_inside, load_manifest
 from hg.scaffold    import WRITEUP
 import io
 import re
@@ -174,7 +174,9 @@ def _compose_entry(
 ) -> tuple[int, str, str]:
     compose  = spec.get("compose") if isinstance(spec.get("compose"), dict) else {}
     filename = compose.get("file") if isinstance(compose.get("file"), str) else "compose.yaml"
-    path = root / filename
+    path = _relative_inside(root, filename)
+    if path is None:
+        raise ToolError(f"compose file {filename!r} must stay inside the challenge root")
     if not path.is_file():
         raise ToolError(f"missing {filename}")
 

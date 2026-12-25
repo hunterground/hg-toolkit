@@ -7,7 +7,7 @@ from hg.clean           import clean_challenge
 from hg.errors          import ToolError
 from hg.lint            import require_lint
 from hg.run             import ContentFor, PasswordFor, RunResult, run_challenge
-from hg.solve           import Solve, _env_slug, run_solver, solver_matches
+from hg.solve           import Solve, _env_slug, run_solver, solver_matches, DEFAULT_SOLVER_TIMEOUT
 import os
 
 
@@ -21,18 +21,27 @@ def verify_challenge(
     host_port_for:  Callable[[int], int]             | None = None,
     read_port:      Callable[[str, int], int | None] | None = None,
     password_for:   PasswordFor                      | None = None,
+    clean:          bool                                   = True,
+    solver_timeout: float | None                            = DEFAULT_SOLVER_TIMEOUT,
 ) -> RunResult | None:
     data  = require_lint(root, strict=True)
     spec  = data["spec"]
     logic = spec.get("logic") or "any"
     runtime = spec.get("runtime")
     script  = spec["scripts"]["test"]
+
+    def _fail(reason: str, stdout: str, stderr: str) -> None:
+        detail = (stderr or stdout).strip()
+        raise ToolError(reason + (f"\n{detail}" if detail else ""))
+
     if runtime == "static":
         build_challenge(root, runner)
-        code, stdout = run_solver(root, os.environ.copy(), script, solve)
+        code, stdout, stderr, timed_out = run_solver(root, os.environ.copy(), script, solve, timeout=solver_timeout)
+        if timed_out:
+            _fail(f"solver timed out after {solver_timeout:g}s", stdout, stderr)
         if code != 0 or not solver_matches(stdout, spec.get("flags") or [], {}, logic):
-            detail = stdout.strip()
-            raise ToolError("solver did not produce the flag" + (f"\n{detail}" if detail else ""))
+            reason = "solver exited non-zero" if code != 0 else "solver did not produce the flag"
+            _fail(reason, stdout, stderr)
         return None
 
     build_challenge(root, runner)
@@ -56,10 +65,13 @@ def verify_challenge(
             env[f"CHALLENGE_FLAG_{_env_slug(flag.id)}"] = flag.content
         for user in result.users:
             env[f"CHALLENGE_USER_{_env_slug(user.member)}_{_env_slug(user.name)}"] = user.password
-        code, stdout = run_solver(root, env, script, solve)
+        code, stdout, stderr, timed_out = run_solver(root, env, script, solve, timeout=solver_timeout)
+        if timed_out:
+            _fail(f"solver timed out after {solver_timeout:g}s", stdout, stderr)
         if code != 0 or not solver_matches(stdout, spec.get("flags") or [], injected, logic):
-            detail = stdout.strip()
-            raise ToolError("solver did not produce the flag" + (f"\n{detail}" if detail else ""))
+            reason = "solver exited non-zero" if code != 0 else "solver did not produce the flag"
+            _fail(reason, stdout, stderr)
         return result
     finally:
-        clean_challenge(root, runner)
+        if clean:
+            clean_challenge(root, runner)

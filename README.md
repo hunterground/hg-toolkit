@@ -147,7 +147,8 @@ The commands have the following responsibilities:
 
 | Command | Description |
 |---|---|
-| `lint` | Validates the challenge tree against the manifest schema. Unknown keys fail. |
+| `lint` | Validates the challenge tree against the manifest schema. Unknown keys fail. Also warns about script permissions/shebangs/line endings and `dist/` handouts that are missing, empty, or unlisted; `--json` reports errors and warnings as JSON. |
+| `fmt` | Normalizes `challenge.yaml` formatting without changing its meaning. `--check` verifies formatting without writing. |
 | `build` | Builds the local challenge image or generates static handout materials. |
 | `run` | Starts the instance-based challenge and prints player connection information. |
 | `status` | Reports the health and connection information of the running instance. |

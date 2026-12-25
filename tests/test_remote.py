@@ -679,6 +679,30 @@ def test_compose_entry_image(tmp_path):
     assert challenge_body(root)["docker_image"] == f"registry.example/side@{DIGEST}"
 
 
+def test_compose_entry_rejects_a_file_outside_the_challenge(tmp_path):
+    root = tmp_path / "chall"
+    (root / "private").mkdir(parents=True)
+    spec = {
+        "runtime": "container",
+        "spawn": "compose",
+        "compose": {"file": "../outside.yaml"},
+        "flags": [
+            {
+                "id": "flag",
+                "type": "dynamic",
+                "path": "/flag",
+                "owner": "ctf:ctf",
+                "mode": "0644",
+                "service": "web",
+            }
+        ],
+        "player": {"entry": "web.http", "connection": "{url}"},
+    }
+    _write_manifest(root, spec)
+    with pytest.raises(ToolError, match="must stay inside the challenge root"):
+        challenge_body(root)
+
+
 def test_add_challenge_uses_metadata_value(tmp_path):
     root = tmp_path / "chall"
     _write_manifest(root, _service_spec(), value=250)

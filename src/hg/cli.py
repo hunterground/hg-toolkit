@@ -56,9 +56,10 @@ from hg.contest         import (
 from hg.digest          import digest_challenge
 from hg.convert.cli     import add_commands, add_contest_text_flags, print_payload
 from hg.errors          import CommandExit, ToolError
+from hg.fmt             import format_manifest
 from hg.help            import error_body, humanize, render, terminal_width
 from hg.images          import list_images, push_images
-from hg.lint            import challenge_root, lint_challenge
+from hg.lint            import MANIFEST_NAME, challenge_root, check_challenge
 from hg.remote          import (
     add_challenge,
     create_contest,
@@ -710,11 +711,38 @@ def _cmd_scaffold(args: argparse.Namespace) -> None:
 
 
 def _cmd_lint(args: argparse.Namespace) -> None:
-    root = challenge_root(Path(args.path) if args.path else None)
-    errors = lint_challenge(root, strict=args.strict)
-    if errors:
-        raise ToolError("\n".join(errors))
+    root   = challenge_root(Path(args.path) if args.path else None)
+    result = check_challenge(root, strict=args.strict)
+
+    if getattr(args, "json", False):
+        print(json.dumps({
+            "ok":       not result.errors,
+            "errors":   list(result.errors),
+            "warnings": list(result.warnings),
+        }, indent=2, sort_keys=True))
+        if result.errors:
+            sys.exit(1)
+        return
+
+    for warning in result.warnings:
+        style.warn(warning)
+    if result.errors:
+        raise ToolError("\n".join(result.errors))
     style.ok("lint passed")
+
+
+def _cmd_fmt(args: argparse.Namespace) -> None:
+    root   = challenge_root(Path(args.path) if args.path else None)
+    result = format_manifest(root, check=args.check)
+    if args.check:
+        if result.changed:
+            raise ToolError("challenge.yaml is not formatted; run hg challenge fmt")
+        style.ok("challenge.yaml is formatted")
+        return
+    if result.changed:
+        style.ok("formatted ", style.value(str(root / MANIFEST_NAME)))
+    else:
+        style.ok("challenge.yaml is already formatted")
 
 
 def _cmd_digest(args: argparse.Namespace) -> None:
@@ -760,11 +788,13 @@ def _cmd_run(args: argparse.Namespace) -> None:
 
 def _cmd_solve(args: argparse.Namespace) -> None:
     root = challenge_root(Path(args.path) if args.path else None)
+    timeout = args.timeout if args.timeout and args.timeout > 0 else None
     outcome = solve_challenge(
         root,
         args.script,
-        host = args.host,
-        port = args.port,
+        host    = args.host,
+        port    = args.port,
+        timeout = timeout,
     )
     env = outcome.env
     for warning in outcome.warnings:
@@ -775,18 +805,36 @@ def _cmd_solve(args: argparse.Namespace) -> None:
         sys.stdout.write(outcome.stdout)
         if not outcome.stdout.endswith("\n"):
             sys.stdout.write("\n")
-    if env.port:
+    if outcome.stderr:
+        sys.stderr.write(outcome.stderr)
+        if not outcome.stderr.endswith("\n"):
+            sys.stderr.write("\n")
+    if env and env.port:
         style.dim_err(f"# target {env.connection}")
     if not outcome.ok:
-        reason = "solver exited non-zero" if outcome.code != 0 else "solver did not print the flag"
+        if outcome.timed_out:
+            reason = f"solver timed out after {args.timeout:g}s" if args.timeout else "solver timed out"
+        elif outcome.code != 0:
+            reason = "solver exited non-zero"
+        else:
+            reason = "solver did not print the flag"
         style.fail(reason)
         sys.exit(1)
 
 
 def _cmd_verify(args: argparse.Namespace) -> None:
     root = challenge_root(Path(args.path) if args.path else None)
-    verify_challenge(root, timeout=args.timeout)
-    style.ok("verified")
+    solver_timeout = args.solver_timeout if args.solver_timeout and args.solver_timeout > 0 else None
+    verify_challenge(
+        root,
+        timeout        = args.timeout,
+        clean          = not args.keep,
+        solver_timeout = solver_timeout,
+    )
+    if args.keep:
+        style.ok("verified ", style.dim("(image kept)"))
+    else:
+        style.ok("verified")
 
 def _cmd_status(args: argparse.Namespace) -> None:
     root = challenge_root(Path(args.path) if args.path else None)
@@ -859,6 +907,71 @@ def _cmd_clean(args: argparse.Namespace) -> None:
     root = challenge_root(Path(args.path) if args.path else None)
     for tag in clean_challenge(root):
         style.say(style.dim("removed"), "  ", style.value(tag))
+
+
+def _cmd_logs(args: argparse.Namespace) -> None:
+    """Show logs for challenge containers from the recorded run or manifest graph."""
+    root = challenge_root(Path(args.path) if args.path else None)
+    from hg.state import read_state
+    from hg.lint import load_manifest, _relative_inside
+    from hg.compose import load_compose, parse_services
+    state = read_state(root)
+    names: list[str] = []
+    if isinstance(state, dict):
+        for container in state.get("containers") or []:
+            if isinstance(container, dict) and isinstance(container.get("name"), str):
+                names.append(container["name"])
+    if not names:
+        # Fall back to manifest-derived names.
+        data = require_lint(root)
+        spec = data["spec"]
+        if spec.get("runtime") == "static":
+            raise ToolError("a static challenge has no container logs")
+        challenge_id = data["metadata"]["id"]
+        if spec.get("spawn") == "compose":
+            compose = spec.get("compose") if isinstance(spec.get("compose"), dict) else {}
+            rel = compose.get("file") or "compose.yaml"
+            path = _relative_inside(root, rel)
+            if path is None:
+                raise ToolError(f"compose file {rel!r} must stay inside the challenge root")
+            services, errors = parse_services(load_compose(path))
+            if errors:
+                raise ToolError("\n".join(errors))
+            names = [f"hg-{challenge_id}-{item.name}" for item in services]
+        else:
+            members = spec.get("hosts") if spec.get("runtime") == "scenario" else spec.get("services")
+            names = [f"hg-{challenge_id}-{m['name']}" for m in (members or []) if isinstance(m, dict) and isinstance(m.get("name"), str)]
+
+    if args.container:
+        wanted = args.container
+        # Allow short member name.
+        if wanted not in names:
+            prefixed = f"hg-{load_manifest(root).get('metadata', {}).get('id', '')}-{wanted}"
+            if prefixed in names:
+                wanted = prefixed
+            else:
+                raise ToolError(f"container {args.container!r} is not part of this challenge")
+        names = [wanted]
+
+    if not names:
+        raise ToolError("no challenge containers found")
+
+    argv = ["docker", "logs"]
+    if args.follow:
+        argv.append("--follow")
+    if args.tail is not None:
+        argv.extend(["--tail", str(args.tail)])
+
+    failures = 0
+    for name in names:
+        if len(names) > 1:
+            style.dim_err(f"==> {name} <==")
+        completed = subprocess.run([*argv, name], check=False)
+        if completed.returncode != 0:
+            failures += 1
+    if failures:
+        raise ToolError("docker logs failed for one or more containers")
+
 
 
 ## Parser ------------------------------------------------------------------------------------------
@@ -1315,7 +1428,23 @@ def build_parser() -> _HelpParser:
         action  = "store_true",
         help    = "Also require base digests, a real writeup and solver, and git checks",
     )
+    lint.add_argument("--json", action="store_true", help="Print errors and warnings as JSON")
     lint.set_defaults(func=_cmd_lint)
+
+    ## hg challenge fmt
+    fmt = challenge_sub.add_parser(
+        "fmt",
+        help    = "Normalize challenge.yaml formatting",
+        summary = "Normalize challenge.yaml formatting without changing its meaning.",
+        example = "hg challenge fmt --path ../web-xss-01",
+        section = "Author",
+    )
+    _flag(fmt, "--path", completer=directories, help=_CHALLENGE_PATH)
+    fmt.add_argument("--check",
+        action  = "store_true",
+        help    = "Only check whether challenge.yaml is formatted, without writing",
+    )
+    fmt.set_defaults(func=_cmd_fmt)
 
     ## hg challenge digest
     digest = challenge_sub.add_parser(
@@ -1372,7 +1501,7 @@ def build_parser() -> _HelpParser:
         "verify",
         help    = "Lint, build, run, and check the solver",
         summary = "Run strict lint, build, run, and confirm the solver prints the flag.",
-        example = "hg challenge verify --path ../web-xss-01",
+        example = "hg challenge verify --path ../web-xss-01 --keep",
         section = "Run",
     )
     _flag(verify, "--path", completer=directories, help=_CHALLENGE_PATH)
@@ -1381,13 +1510,22 @@ def build_parser() -> _HelpParser:
         default = 60,
         help    = "Seconds to wait for health before running the solver. Defaults to 60",
     )
+    verify.add_argument("--solver-timeout",
+        type    = float,
+        default = 120,
+        help    = "Seconds to wait for the solver script. Defaults to 120. Use 0 to disable",
+    )
+    verify.add_argument("--keep",
+        action = "store_true",
+        help   = "Skip cleanup; keep local containers/images after verify (useful for debugging)",
+    )
     verify.set_defaults(func=_cmd_verify)
 
     ## hg challenge solve
     solve = challenge_sub.add_parser(
         "solve",
         help    = "Run the solver against a running challenge",
-        summary = "Run the solver against the challenge started by run.",
+        summary = "Run the solver against a running or static challenge.",
         example = "hg challenge solve --path ../web-xss-01",
         section = "Run",
     )
@@ -1399,6 +1537,11 @@ def build_parser() -> _HelpParser:
     solve.add_argument("--port",
         type = int,
         help = "Override CHALLENGE_PORT. Defaults to the published host port",
+    )
+    solve.add_argument("--timeout",
+        type    = float,
+        default = 120,
+        help    = "Seconds to wait for the solver script. Defaults to 120. Use 0 to disable",
     )
     solve.set_defaults(func=_cmd_solve)
 
@@ -1423,6 +1566,20 @@ def build_parser() -> _HelpParser:
     )
     _flag(clean, "--path", completer=directories, help=_CHALLENGE_PATH)
     clean.set_defaults(func=_cmd_clean)
+
+    ## hg challenge logs
+    logs = challenge_sub.add_parser(
+        "logs",
+        help    = "Show logs from challenge containers",
+        summary = "Show logs from local challenge containers.",
+        example = "hg challenge logs --path ../web-xss-01 --tail 100",
+        section = "Run",
+    )
+    _flag(logs, "--path", completer=directories, help=_CHALLENGE_PATH)
+    logs.add_argument("--container", help="Container or member name. Defaults to all challenge containers")
+    logs.add_argument("--tail", type=int, help="Number of lines from the end of logs to show")
+    logs.add_argument("-f", "--follow", action="store_true", help="Follow log output")
+    logs.set_defaults(func=_cmd_logs)
 
     ## hg challenge push
     push = challenge_sub.add_parser(
