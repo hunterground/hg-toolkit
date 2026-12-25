@@ -305,7 +305,7 @@ def test_private_command_is_silent_when_it_cannot_answer(capsys, monkeypatch):
     def explode(*_args, **_kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("hg.cli.answer", explode)
+    monkeypatch.setattr("hg.cli.commands.shell.answer", explode)
     main(["__complete", "--current=", "--", "hg"])
     captured = capsys.readouterr()
     assert captured.out == ""

@@ -70,6 +70,9 @@ _UNKNOWN_RE  = re.compile(r"unrecognized arguments: (.+)$")
 ## Helper Functions -------------------------------------------------------------------------------
 def _page(parser: argparse.ArgumentParser, width: int) -> list[str]:
     lines: list[str] = []
+    title = getattr(parser, "title", "")
+    if title:
+        lines += _wrap_block(title, width) + [""]
     summary = getattr(parser, "summary", "")
     if summary:
         lines += _wrap_block(summary, width) + [""]

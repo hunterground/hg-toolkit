@@ -5,10 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hg-toolkit"
 dynamic = ["version"]
-description = "High-performance command-line interface for HunterGround operations"
+description = "Author, run, and publish HunterGround challenges and contests"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "Proprietary"}
+keywords = ["hunterground", "ctf", "challenge", "contest", "cli"]
 dependencies = [
     "PyYAML>=6,<7",
     "jsonschema>=4.18,<5",
@@ -19,10 +20,13 @@ dependencies = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Topic :: Games/Entertainment",
 ]
 authors = [{name = "HunterGround"}]
 
@@ -30,7 +34,10 @@ authors = [{name = "HunterGround"}]
 dev = ["pytest", "build"]
 
 [project.urls]
-Homepage = "https://hunterground.io"
+Homepage      = "https://hunterground.io"
+Documentation = "https://github.com/hunterground/hg-toolkit#readme"
+Source        = "https://github.com/hunterground/hg-toolkit"
+Issues        = "https://github.com/hunterground/hg-toolkit/issues"
 
 [project.scripts]
 hg = "hg.cli:main"
@@ -49,7 +56,7 @@ hg = [
 ]
 
 [tool.setuptools.dynamic]
-version = {attr = "hg.__version__"}
+version = {attr = "hg.release.__version__"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

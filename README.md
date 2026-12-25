@@ -8,7 +8,21 @@ Python 3.11 or newer. An image scaffold reads the base digest through Docker. `b
 pip install -e .
 ```
 
-That puts `hg` on `PATH`.
+That puts `hg` on `PATH`. `hg` is short for **HunterGround Toolkit** (not Mercurial). Run `hg version` for the installed release, codename, Python version, and platform, `hg version --short` for a bare version line, or `hg version --json` for machine-readable release metadata. `hg doctor` checks local prerequisites and `hg --version` prints the bare version string for scripts.
+
+### Command names and aliases
+
+Canonical names appear in `hg --help` and shell completion. Short aliases work anywhere a command is accepted and dispatch to the same command:
+
+| Alias | Command |
+|---|---|
+| `new` | `hg challenge scaffold`, `hg contest scaffold` |
+| `check` | `hg challenge lint` |
+| `format` | `hg challenge fmt` |
+| `log` | `hg challenge logs` |
+| `add` | `hg contest add-challenge` |
+| `ls` | `hg bases list`, `hg builders list`, `hg images list` |
+| `show` | `hg bases describe` |
 
 ## Harness
 

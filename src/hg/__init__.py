@@ -2,4 +2,6 @@
 HunterGround CLI Toolkit: local authoring and staff platform commands.
 """
 
-__version__ = "0.1.0"
+from hg.release import DISPLAY_NAME, PROG, __version__
+
+__all__ = ["DISPLAY_NAME", "PROG", "__version__"]

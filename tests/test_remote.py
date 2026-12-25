@@ -930,7 +930,7 @@ def test_cli_login_whoami_and_logout_over_http(tmp_path, monkeypatch, capsys):
     thread.start()
     host, port = server.server_address
     try:
-        monkeypatch.setattr("hg.cli.getpass.getpass", lambda prompt="": "s3cret")
+        monkeypatch.setattr("hg.cli.commands.account.getpass.getpass", lambda prompt="": "s3cret")
         main(["login", "--url", f"http://{host}:{port}", "--email", "staff@example"])
         secret = json.loads((tmp_path / "hg" / "credentials.json").read_text(encoding="utf-8"))
         account = next(iter(secret))
@@ -993,7 +993,7 @@ def test_cli_token_login_whoami_and_logout_over_http(tmp_path, monkeypatch, caps
     thread.start()
     host, port = server.server_address
     try:
-        monkeypatch.setattr("hg.cli.getpass.getpass", lambda prompt="": TOKEN)
+        monkeypatch.setattr("hg.cli.commands.account.getpass.getpass", lambda prompt="": TOKEN)
         main(["login", "--url", f"http://{host}:{port}", "--token"])
         main(["whoami"])
         main(["logout"])

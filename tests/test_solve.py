@@ -288,7 +288,7 @@ def test_cli_run_records_state_for_solve(tmp_path, monkeypatch):
         entry_container="hg-web-xss-01-web",
         entry_container_port=80,
     )
-    monkeypatch.setattr(cli, "run_challenge", lambda *a, **k: result)
+    monkeypatch.setattr("hg.cli.commands.challenge.run_challenge", lambda *a, **k: result)
 
     cli.main(["challenge", "run", "--path", str(root)])
     recorded = json.loads(state_path(root).read_text(encoding="utf-8"))
