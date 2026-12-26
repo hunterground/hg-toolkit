@@ -1,8 +1,6 @@
 ---
 name: hg-convert
-description: Convert one existing CTF challenge into HunterGround format. Use when the user asks to convert or port an individual challenge from a directory, Git repository, or archive. 
-
-Answer exit 2 when the destination has no AGENTS.md yet. When AGENTS.md is in the destination, stop and let that file continue.
+description: Convert one existing CTF challenge into HunterGround format. Use when the user asks to convert or port an individual challenge from a directory, Git repository, or archive.
 ---
 
 # Convert one challenge
@@ -84,7 +82,7 @@ For example:
 hg challenge convert --resume --id <slug> --decision decision.draft.json
 ```
 
-Repeat when a subsequent run produces new actionable findings. The conversion allows at most five resumes. If the same finding code remainis unresolved after resume, stop and report the last JSON result. Do not keep retrying the same decision.
+Repeat when a subsequent run produces new actionable findings. The conversion allows at most five resumes. If the same finding code remains unresolved on the next resume, stop and report the last JSON result. Do not keep retrying the same decision.
 
 A decision file contains only supported decision keys. Do not add arbitrary fields or attempt to override toolkit policy.
 
@@ -161,7 +159,7 @@ When the generated destination contains `AGENTS.md`, stop this skill's workflow 
 
 Do not independently continue the port, reinterpret conversion decisions, or start solver/writeup work. The generated instructions own the remaining conversion and porting process.
 
-If no destination was supplied, the generated challenge tree and conversion workspace remain in the conversion workspace. Do not assume the challenge is ready for publication.
+If no `--dest` was supplied, the generated challenge tree stays at `<workspace>/tree` inside the conversion workspace, alongside the snapshot, plan, and decision files. Do not assume the challenge is ready for publication.
 
 Keep conversion snapshots until the challenge has been fully converted and verified. Release them only when the user explicitly requests cleanup and the conversion is complete:
 

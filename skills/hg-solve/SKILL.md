@@ -1,6 +1,6 @@
 ---
 name: hg-solve
-description: Write the solver and writeup for one HunterGround challenge that already lints. Use when a converted tree has no solver or writeup, or when the user asks to write private/solve.sh or private/writeup.md.
+description: Write the solver and writeup for one HunterGround challenge that already lints. Use when a challenge has no real solver or writeup, or when the user asks to write private/solve.sh or private/writeup.md.
 ---
 
 # Write the solver and writeup
@@ -25,7 +25,7 @@ hg challenge solve
 hg challenge verify
 ```
 
-`solve` runs `scripts.test` and checks that stdout contains the flag. `verify` is strict lint, the image build, run, the solver, and cleanup. It refuses a missing solver, a stub solver, and a missing or stub writeup.
+`solve` runs `scripts.test` and checks that stdout contains the flag; use `--timeout` for slow solvers. `verify` is strict lint, the image build, run, the solver, and cleanup. It refuses a missing solver, a stub solver, and a missing or stub writeup. Use `hg challenge verify --keep` with `hg challenge logs` to debug a failing run.
 
 ## Static
 

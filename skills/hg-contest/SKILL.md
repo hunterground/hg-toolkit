@@ -54,7 +54,7 @@ For each new challenge, use the `hg-challenge` skill. It owns the challenge impl
 
 For an existing converted challenge, follow its `AGENTS.md` first. Do not redo conversion or porting decisions here. Once the challenge work is complete, continue with contest-level validation.
 
-A contest can contain both iamge-based and static challenges.
+A contest can contain both image-based and static challenges.
 
 Edit the generated `contest.yaml` to set the description and, when needed, configure `spec.challenges`:
 
@@ -76,7 +76,7 @@ hg contest challenges --path <path>
 hg contest digest --path <path>
 ```
 
-`lint` checks `contest.yaml` and every child challenge. The `--strict` additionally requires strict challenge metadata, including real solver and writeup files and iamge digest pins where applicable. It does not replicate `hg challenge verify`.
+`lint` checks `contest.yaml` and every child challenge. The `--strict` additionally requires strict challenge metadata, including real solver and writeup files and image digest pins where applicable. It does not replicate `hg challenge verify`.
 
 New challenges must already have passed `hg challenge verify` through `hg-challenge`. For converted challenges, follow their `AGENTS.md` and use `hg-solve` where solver or writeup work remains.
 
@@ -96,7 +96,7 @@ When using this workflow:
 
 ```sh
 git pull
-hg login
+hg login --email <email>
 hg contest deploy --path <path>
 ```
 

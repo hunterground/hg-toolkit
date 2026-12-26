@@ -43,7 +43,7 @@ hg contest convert <source> \
   --dest <path>
 ```
 
-Omit optional arguments when their defaults are appropriate. Do not invent an author ordestination.
+Omit optional arguments when their defaults are appropriate. Do not invent an author or destination.
 
 The command prints one JSON object. Read the complete result, especially its status, scope, findings, decision, and workspace or destination paths.
 
@@ -69,13 +69,14 @@ Do not delete or modify conversion snapshots during the conversion and porting p
 
 ### Exit 2: contest scope
 
-A result with `scope: contest` means the contest-level schedule is invalid. No challenge has been converted.
+A result with `scope: contest` means contest-level metadata needs review: `contest-id`, `contest-type`, `contest-participation`, or `contest-schedule`. No challenge has been converted.
 
-Correct the contest-level decisions in `decision.draft.json`:
+Correct the indicated keys in `decision.draft.json`:
 
-- Set `startsAt` and `endsAt` to valid timestamps.
-- Ensure the end is after the start.
-- Preserve the user's requested schedule and timezone intent.
+- `contest-id`: set `contest` to a valid contest slug.
+- `contest-type`: set `type` to one of the finding's `choices`.
+- `contest-participation`: set `participation` to one of the finding's `choices` for that contest type.
+- `contest-schedule`: set `startsAt` and `endsAt` to valid RFC 3339 timestamps, with the end after the start, preserving the user's requested schedule and timezone intent.
 
 Resume the conversion after correcting the decision.
 
