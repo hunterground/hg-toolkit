@@ -192,6 +192,34 @@ def challenge_files(ask: Ask) -> list[str]:
             found.append(str((current / name).relative_to(root)))
     return found
 
+def container_names(ask: Ask) -> list[str]:
+    """
+    The containers of a running challenge, as short member names.
+
+    `hg challenge exec` takes a member or a full container name; completing
+    the short form keeps the common `hg-<challenge-id>-` prefix out of the way.
+    """
+    root = _challenge_root(ask)
+    if root is None:
+        return []
+    from hg.lint  import load_manifest
+    from hg.state import read_state
+
+    state = read_state(root)
+    if not isinstance(state, dict):
+        return []
+    names = [
+        container["name"]
+        for container in (state.get("containers") or [])
+        if isinstance(container, dict) and isinstance(container.get("name"), str)
+    ]
+    try:
+        manifest = load_manifest(root)
+    except ToolError:
+        return []
+    prefix = f"hg-{manifest.get('metadata', {}).get('id', '')}-"
+    return _unique([name[len(prefix):] if name.startswith(prefix) else name for name in names])
+
 ## The engine --------------------------------------------------------------------------------------
 def _subparsers(parser: argparse.ArgumentParser) -> argparse.Action | None:
     for action in parser._actions:
@@ -335,6 +363,9 @@ def candidates(
     start of a word.
     """
     words            = _program(parser, tokens)
+    if "--" in words:
+        # Everything after `--` is a command passed through to a container.
+        return []
     context, pending = _walk(parser, words)
     if context is None:
         return []

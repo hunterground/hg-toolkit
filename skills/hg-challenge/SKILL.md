@@ -71,9 +71,12 @@ Modify the generated Dockerfile and manifest when required, keeping them compati
 ```sh
 hg challenge fmt --check
 hg challenge lint
+hg challenge lint --fix
 hg challenge build
 hg challenge run
 hg challenge status
+hg challenge env
+hg challenge exec <member> -- ls -la /app
 hg challenge solve
 hg challenge logs
 ```
@@ -81,10 +84,12 @@ hg challenge logs
 Use this development loop to implement and debug the challenge.
 
 - `fmt --check` checks `challenge.yaml` formatting without rewriting it; run `hg challenge fmt` to normalize it.
-- `lint` validates the challenge manifest and schema; `--json` prints errors and warnings for tools.
+- `lint` validates the challenge manifest and schema; `--json` prints errors and warnings for tools. `lint --fix` repairs script permissions, CRLF endings, and missing shebangs.
 - `build` builds the local `:local` images (for example `challenges/<category>/<id>:local`).
-- `run` starts the instance and prints player connection information.
+- `run` starts the instance and prints player connection information; `--flag <id>=<content>` overrides a dynamic flag's content for a reproducible run.
 - `status` reports instance health and connection information.
+- `env` prints the `CHALLENGE_*` variables the solver receives (`--json` for tools).
+- `exec` runs a command or opens a shell in one of the challenge's containers; use `--no-tty` for non-interactive commands.
 - `solve` executes `scripts.test` against the running challenge. The solver must print the flag on stdout; use `--timeout` for slow solvers.
 - `logs` shows container logs; use `--tail` or `--container` to narrow the output.
 - `stop` removes running containers while retaining the image.
@@ -101,7 +106,7 @@ hg challenge verify
 
 This is the final local acceptance gate. It performs strict linting, image building, instance execution, solver execution, and cleanup.
 
-For debugging, `hg challenge verify --keep` skips cleanup so you can inspect `hg challenge logs` or re-run `hg challenge solve`. `--timeout` and `--solver-timeout` adjust the health and solver waits.
+For debugging, `hg challenge verify --keep` skips cleanup so you can inspect `hg challenge logs`, `hg challenge env`, or re-run `hg challenge solve`. Use `hg challenge verify --repeat 3` to run the full loop several times with fresh instances and catch startup races or hardcoded flags; `--flag <id>=<content>` injects a reproducible flag and can be combined with `--repeat`. `--keep` and `--repeat` cannot be combined. `--timeout` and `--solver-timeout` adjust the health and solver waits.
 
 Do not consider the challenge complete until `hg challenge verify` exits 0.
 

@@ -5,7 +5,7 @@ dynamic`` slots and passes the result as ``FLAGS`` on the named service or
 host. Generated users are passed as ``USERS``. The manifest is not modified.
 """
 
-from collections.abc    import Callable
+from collections.abc    import Callable, Sequence
 from dataclasses        import dataclass, field, replace
 from pathlib            import Path
 from hg.compose         import load_compose, parse_services
@@ -203,16 +203,20 @@ def _check_content(content: str) -> str:
     return content
 
 
+def _flag_id(flag: dict, index: int) -> str:
+    flag_id = flag.get("id")
+    if isinstance(flag_id, str) and flag_id:
+        return flag_id
+    return f"flag-{index + 1}"
+
+
 def inject_flags(spec: dict, content_for: ContentFor) -> tuple[InjectedFlag, ...]:
     injected: list[InjectedFlag] = []
     for index, flag in enumerate(spec.get("flags") or []):
         if not isinstance(flag, dict) or flag.get("type") != "dynamic":
             continue
 
-        flag_id = flag.get("id")
-        if not isinstance(flag_id, str) or not flag_id:
-            flag_id = f"flag-{index + 1}"
-
+        flag_id = _flag_id(flag, index)
         injected.append(
             InjectedFlag(
                 id      = flag_id,
@@ -224,6 +228,43 @@ def inject_flags(spec: dict, content_for: ContentFor) -> tuple[InjectedFlag, ...
             )
         )
     return tuple(injected)
+
+
+def content_for_overrides(
+    overrides: Sequence[str] | None,
+    spec:      dict,
+) -> ContentFor | None:
+    """
+    Turn `--flag <id>=<content>` arguments into a `ContentFor`.
+
+    Overrides are checked against the dynamic flags in the manifest before a
+    graph is started, so a typo or an invalid single-line content fails fast
+    rather than mid-run. Returns None when no overrides were given, so the
+    caller keeps the default random generator.
+    """
+    if not overrides:
+        return None
+
+    dynamic = [
+        (index, flag)
+        for index, flag in enumerate(spec.get("flags") or [])
+        if isinstance(flag, dict) and flag.get("type") == "dynamic"
+    ]
+    known = {_flag_id(flag, index): flag for index, flag in dynamic}
+    by_object = {id(flag): _flag_id(flag, index) for index, flag in dynamic}
+    fixed: dict[str, str] = {}
+    for raw in overrides:
+        flag_id, sep, content = raw.partition("=")
+        if not sep or not flag_id:
+            raise ToolError(f"--flag must be <id>=<content> (got {raw!r})")
+        if flag_id not in known:
+            expected = ", ".join(known) or "none"
+            raise ToolError(f"unknown dynamic flag {flag_id!r}; expected {expected}")
+        if flag_id in fixed:
+            raise ToolError(f"duplicate --flag for {flag_id!r}")
+        fixed[flag_id] = _check_content(content)
+
+    return lambda flag: fixed[by_object.get(id(flag), _flag_id(flag, 0))]
 
 
 _USER_FIELDS = ("uid", "gid", "group", "groups", "home", "shell", "gecos", "locked")

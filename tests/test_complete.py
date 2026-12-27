@@ -41,7 +41,7 @@ def _answers(tokens, current):
 def test_every_command_is_offered():
     assert _answers(["hg"], "contest") == ["contest"]
     assert _answers(["hg", "challenge"], "") == [
-        "scaffold", "lint", "fmt", "digest", "build", "run", "status", "verify", "solve", "stop", "clean", "logs", "push", "material", "convert",
+        "scaffold", "lint", "fmt", "digest", "build", "run", "status", "verify", "solve", "stop", "clean", "logs", "exec", "env", "push", "material", "convert",
     ]
 
 def test_a_group_offers_its_subcommands_and_nothing_else():
@@ -66,7 +66,7 @@ def test_the_private_engine_is_not_offered():
 
 ## Flags -------------------------------------------------------------------------------------------
 def test_a_dash_offers_the_flags_of_the_command_reached():
-    assert _answers(["hg", "challenge", "run"], "--") == ["--help", "--path", "--timeout"]
+    assert _answers(["hg", "challenge", "run"], "--") == ["--help", "--path", "--timeout", "--flag"]
 
 def test_a_single_dash_offers_the_short_forms_too():
     offered = _answers(["hg", "challenge", "run"], "-")

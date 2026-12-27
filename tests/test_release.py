@@ -125,7 +125,7 @@ def test_aliases_stay_out_of_completion_and_help(capsys):
     parser = build_parser()
     assert candidates(parser, ["hg", "challenge"], "") == [
         "scaffold", "lint", "fmt", "digest", "build", "run", "status",
-        "verify", "solve", "stop", "clean", "logs", "push", "material", "convert",
+        "verify", "solve", "stop", "clean", "logs", "exec", "env", "push", "material", "convert",
     ]
     with pytest.raises(SystemExit) as exc:
         main(["challenge", "--help"])

@@ -161,12 +161,15 @@ The commands have the following responsibilities:
 
 | Command | Description |
 |---|---|
-| `lint` | Validates the challenge tree against the manifest schema. Unknown keys fail. Also warns about script permissions/shebangs/line endings and `dist/` handouts that are missing, empty, or unlisted; `--json` reports errors and warnings as JSON. |
+| `lint` | Validates the challenge tree against the manifest schema. Unknown keys fail. Also warns about script permissions/shebangs/line endings and `dist/` handouts that are missing, empty, or unlisted; `--fix` repairs script permissions, CRLF endings, and missing shebangs; `--json` reports errors, warnings, and fixes as JSON. |
 | `fmt` | Normalizes `challenge.yaml` formatting without changing its meaning. `--check` verifies formatting without writing. |
 | `build` | Builds the local challenge image or generates static handout materials. |
-| `run` | Starts the instance-based challenge and prints player connection information. |
+| `run` | Starts the instance-based challenge and prints player connection information. `--flag <id>=<content>` overrides a dynamic flag's content (repeatable). |
 | `status` | Reports the health and connection information of the running instance. |
 | `solve` | Executes `scripts.test` against the running challenge. |
+| `env` | Prints the `CHALLENGE_*` environment (host, port, connection, flags, users) that the solver receives for a running graph. `--json` prints a JSON object. |
+| `exec` | Runs a command or opens an interactive `sh` shell in a running challenge container. Pass `--` before the command, e.g. `hg challenge exec web -- ls -la /app`; `--no-tty` omits the TTY. |
+| `logs` | Shows logs from the running challenge containers. `--container` selects one, `-f` follows, `--tail` limits lines. |
 | `stop` | Removes running challenge containers while retaining the image. |
 | `clean` | Removes the local challenge image tag. |
 
@@ -189,6 +192,8 @@ When implementation is complete, run:
 ```sh
 hg challenge verify
 ```
+
+Use `--repeat N` to run the full verification N times with fresh instances (catches startup races and hardcoded flags), `--flag <id>=<content>` to inject a reproducible flag, and `--keep` to retain the containers and image for debugging. `--keep` and `--repeat` cannot be combined.
 
 Verification is the final local acceptance gate. 
 

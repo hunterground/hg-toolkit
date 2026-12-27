@@ -21,11 +21,14 @@ Write `private/solve.sh` so the flag is on stdout. Write `private/writeup.md`. T
 
 ```sh
 hg challenge run
+hg challenge env
 hg challenge solve
 hg challenge verify
 ```
 
-`solve` runs `scripts.test` and checks that stdout contains the flag; use `--timeout` for slow solvers. `verify` is strict lint, the image build, run, the solver, and cleanup. It refuses a missing solver, a stub solver, and a missing or stub writeup. Use `hg challenge verify --keep` with `hg challenge logs` to debug a failing run.
+`solve` runs `scripts.test` and checks that stdout contains the flag; use `--timeout` for slow solvers. `env` prints the `CHALLENGE_*` variables available to the solver (`--json` for tools). Use `hg challenge exec <member> -- <command>` and `hg challenge logs` to inspect a running container, and `hg challenge lint --fix` to repair script permissions, CRLF endings, or a missing shebang.
+
+`verify` is strict lint, the image build, run, the solver, and cleanup. It refuses a missing solver, a stub solver, and a missing or stub writeup. Use `hg challenge verify --keep` to debug a failing run, `--flag <id>=<content>` to fix a flag's value, and `--repeat 3` to catch startup races or hardcoded flags. `--keep` and `--repeat` cannot be combined.
 
 ## Static
 

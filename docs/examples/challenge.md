@@ -219,6 +219,31 @@ hg challenge solve
 
 Prints the flag from `GET /note`, then a `# target http://127.0.0.1:<port>` line on stderr. Run `solve` as often as you need against the same `run`.
 
+### Debug a local run
+
+While the graph from `run` is up, inspect what the solver sees and get inside the container:
+
+```sh
+hg challenge env
+hg challenge env --json
+hg challenge exec web -- ls -la /app
+hg challenge exec web
+hg challenge logs --tail 100
+```
+
+`env` prints only the `CHALLENGE_*` variables the solver receives (host, port, connection, generated flags, generated users), read from the live graph and the recorded run state. `exec` runs a command in one of the challenge's containers, or opens an interactive `sh` when no command is given; use `--no-tty` for non-interactive commands. Both accept `--path` and reject container names outside this challenge.
+
+To make a run reproducible or catch a hardcoded flag, inject a fixed flag with `--flag`:
+
+```sh
+hg challenge run --flag flag=flag{canary}
+hg challenge verify --flag flag=flag{canary} --repeat 3
+```
+
+`--flag <id>=<content>` can be repeated for multi-flag challenges and is accepted by both `run` and `verify`. `verify --repeat N` rebuilds and runs a fresh instance N times; it fails on the first bad run and reports which run failed. Combine it with `--keep` only for a single run (`--keep` and `--repeat` cannot be combined).
+
+If `lint` reports script warnings, `hg challenge lint --fix` repairs them automatically: it sets the executable bit, converts CRLF endings to LF, and adds a `#!/bin/sh` shebang to scripts declared in `spec.scripts`. `lint --fix --json` reports what it fixed alongside errors and warnings.
+
 ```sh
 hg challenge stop
 ```

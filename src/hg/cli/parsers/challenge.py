@@ -7,12 +7,16 @@ from hg.cli.commands import challenge as cmd
 from hg.cli.commands import publish as cmd_publish
 from hg.cli.parsers.common import _flag, _CHALLENGE_PATH
 from hg.complete    import (
+    Value,
     challenge_files,
+    container_names,
     directories,
     files,
 )
 import argparse
 
+
+_FLAG_HELP = "Override one dynamic flag's content as <id>=<content>; repeatable"
 
 def add_challenge_commands(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type: ignore[type-arg]
 
@@ -63,6 +67,10 @@ def add_challenge_commands(sub: argparse._SubParsersAction) -> argparse.Argument
         lint.add_argument("--strict",
             action  = "store_true",
             help    = "Also require base digests, a real writeup and solver, and git checks",
+        )
+        lint.add_argument("--fix",
+            action  = "store_true",
+            help    = "Repair script hygiene warnings: executable bit, CRLF endings, and missing shebang",
         )
         lint.add_argument("--json", action="store_true", help="Print errors and warnings as JSON")
         lint.set_defaults(func=cmd._cmd_lint)
@@ -119,6 +127,12 @@ def add_challenge_commands(sub: argparse._SubParsersAction) -> argparse.Argument
             default = 60,
             help    = "Seconds to wait until the player entry is healthy. Defaults to 60",
         )
+        run.add_argument("--flag",
+            action  = "append",
+            default = [],
+            metavar = "id=content",
+            help    = _FLAG_HELP,
+        )
         run.set_defaults(func=cmd._cmd_run)
 
         ## hg challenge status
@@ -155,6 +169,18 @@ def add_challenge_commands(sub: argparse._SubParsersAction) -> argparse.Argument
         verify.add_argument("--keep",
             action = "store_true",
             help   = "Skip cleanup; keep local containers/images after verify (useful for debugging)",
+        )
+        verify.add_argument("--flag",
+            action  = "append",
+            default = [],
+            metavar = "id=content",
+            help    = _FLAG_HELP,
+        )
+        verify.add_argument("--repeat",
+            type    = int,
+            default = 1,
+            metavar = "N",
+            help    = "Run the full verification N times with fresh instances. Defaults to 1",
         )
         verify.set_defaults(func=cmd._cmd_verify)
 
@@ -218,6 +244,44 @@ def add_challenge_commands(sub: argparse._SubParsersAction) -> argparse.Argument
         logs.add_argument("--tail", type=int, help="Number of lines from the end of logs to show")
         logs.add_argument("-f", "--follow", action="store_true", help="Follow log output")
         logs.set_defaults(func=cmd._cmd_logs)
+
+        ## hg challenge exec
+        exe = challenge_sub.add_parser(
+            "exec",
+            help    = "Run a command in a running challenge container",
+            summary = "Run a command or open a shell in a running challenge container.",
+            example = "hg challenge exec --path ../web-xss-01 web -- sh",
+            section = "Run",
+        )
+        _flag(exe, "--path", completer=directories, help=_CHALLENGE_PATH)
+        exe.add_argument("--no-tty",
+            action = "store_true",
+            help   = "Do not allocate a TTY; useful for non-interactive commands",
+        )
+        exe.add_argument("member",
+            nargs      = "?",
+            action     = Value,
+            completer  = container_names,
+            metavar    = "member",
+            help       = "Container or member name. Defaults to the only container",
+        )
+        exe.add_argument("cmd",
+            nargs = argparse.REMAINDER,
+            help  = "Command to run after --. Defaults to an interactive sh shell",
+        )
+        exe.set_defaults(func=cmd._cmd_exec)
+
+        ## hg challenge env
+        env = challenge_sub.add_parser(
+            "env",
+            help    = "Show the solver's CHALLENGE_* environment for a running challenge",
+            summary = "Show the CHALLENGE_* environment the solver receives for a running graph.",
+            example = "hg challenge env --path ../web-xss-01 --json",
+            section = "Run",
+        )
+        _flag(env, "--path", completer=directories, help=_CHALLENGE_PATH)
+        env.add_argument("--json", action="store_true", help="Print the environment as JSON")
+        env.set_defaults(func=cmd._cmd_env)
 
         ## hg challenge push
         push = challenge_sub.add_parser(

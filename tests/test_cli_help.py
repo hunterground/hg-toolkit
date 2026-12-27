@@ -46,6 +46,8 @@ LEAF_COMMANDS = [
     (["challenge", "stop"], "Stop the challenge started by run and keep the images."),
     (["challenge", "clean"], "Stop the challenge and remove its local image."),
     (["challenge", "logs"], "Show logs from local challenge containers."),
+    (["challenge", "exec"], "Run a command or open a shell in a running challenge container."),
+    (["challenge", "env"], "Show the CHALLENGE_* environment the solver receives for a running graph."),
     (["challenge", "push"], "Create or update the challenge on the platform."),
     (["challenge", "material"], "Upload the player handout."),
     (["challenge", "convert"], "Turn a directory, git URL, or archive into a challenge tree."),
