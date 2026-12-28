@@ -73,3 +73,31 @@ def add_account_commands(sub: argparse._SubParsersAction) -> None:  # type: igno
         )
         doctor.add_argument("--json", action="store_true", help="Print the report as JSON")
         doctor.set_defaults(func=cmd_account._cmd_doctor)
+
+        ## hg update
+        update = sub.add_parser(
+            "update",
+            help    = "Update hg from GitHub with git pull",
+            summary = "Update hg from GitHub with git pull and refresh the editable install.",
+            example = "\n".join((
+                "hg update",
+                "hg update --check",
+            )),
+            section = "Toolkit",
+        )
+        update.add_argument("--check",
+            action = "store_true",
+            help   = "Fetch and report whether updates are available without pulling or installing",
+        )
+        update.add_argument("--remote", default="origin", help="Git remote to pull from. Defaults to origin")
+        update.add_argument("--branch", help="Branch to pull. Defaults to the checkout's current branch")
+        update.add_argument("--force",
+            action = "store_true",
+            help   = "Pull even when the toolkit checkout has uncommitted changes",
+        )
+        update.add_argument("--skip-install",
+            action = "store_true",
+            help   = "Skip the pip install -e refresh after git pull",
+        )
+        update.add_argument("--json", action="store_true", help="Print the update result as JSON")
+        update.set_defaults(func=cmd_account._cmd_update)

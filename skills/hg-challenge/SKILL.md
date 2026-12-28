@@ -15,7 +15,7 @@ Install once from the hg-toolkit repository:
 pip install -e .
 ```
 
-Run `hg doctor` to check local prerequisites (Docker, git, keyring, and login) before starting.
+Run `hg doctor` to check local prerequisites (Docker, git, keyring, and login) before starting. Use `hg version` to check the installed toolkit version and `hg update` to pull the latest toolkit from GitHub (`hg update --check` only checks). Only run `hg update` when the user asks to update the toolkit.
 
 ## Authoring principles
 

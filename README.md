@@ -10,6 +10,24 @@ pip install -e .
 
 That puts `hg` on `PATH`. `hg` is short for **HunterGround Toolkit** (not Mercurial). Run `hg version` for the installed release, codename, Python version, and platform, `hg version --short` for a bare version line, or `hg version --json` for machine-readable release metadata. `hg doctor` checks local prerequisites and `hg --version` prints the bare version string for scripts.
 
+### Update the toolkit
+
+`hg update` updates a git-checkout install from GitHub and refreshes its editable install:
+
+```sh
+hg version          # show current version, codename, and commit
+hg update --check   # fetch from GitHub and report commits behind (no changes)
+hg update           # git pull --ff-only and refresh pip metadata
+```
+
+`hg update` finds the checkout `hg` runs from, refuses to pull over uncommitted changes unless `--force` is passed, and runs `git pull --ff-only <remote> <branch>` (defaults: `origin` and the current branch). When the code changes — or installed package metadata is stale — it runs `python -m pip install --no-deps -e .` with the same Python interpreter so `hg version` and entry points stay in sync. Pass `--skip-install` to pull only, `--branch` or `--remote` to override the source, and `--json` for machine-readable results.
+
+For an install that did not come from a git checkout (a wheel or unpacked tarball), `hg update` explains the alternative instead of pulling:
+
+```sh
+python3 -m pip install --upgrade git+https://github.com/hunterground/hg-toolkit.git
+```
+
 ### Command names and aliases
 
 Canonical names appear in `hg --help` and shell completion. Short aliases work anywhere a command is accepted and dispatch to the same command:

@@ -12,6 +12,7 @@ from hg.release     import (
     release_banner,
     release_dict,
 )
+from hg.update      import update_toolkit
 from hg             import style
 from hg.cli.common  import _session
 from rich.text      import Text
@@ -78,6 +79,31 @@ def _cmd_version(args: argparse.Namespace) -> None:
         style.say(style.value(f"{PROG} {__version__}"))
         return
     style.say(release_banner())
+
+
+def _cmd_update(args: argparse.Namespace) -> None:
+    """Pull the latest hg-toolkit code from GitHub and refresh the editable install."""
+    result = update_toolkit(
+        remote  = args.remote,
+        branch  = args.branch,
+        force   = args.force,
+        check   = args.check,
+        refresh = not args.skip_install,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
+        return
+
+    if args.check:
+        if result.behind:
+            style.say(style.value(result.message), style.dim(" — run hg update to install"))
+        else:
+            style.ok(result.message)
+        return
+
+    style.ok(result.message)
+    if result.installed_refreshed:
+        style.say(style.dim("refreshed editable install with "), style.value(sys.executable))
 
 
 def _doctor_check(name: str, ok: bool, detail: str, *, warn_only: bool = False) -> dict:
@@ -161,7 +187,7 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
 
     profile = load_profile(config_home())
     if profile is None:
-        checks.append(_doctor_check("login", False, "no stored profile (run `hg login` when publishing)", warn_only=True))
+        checks.append(_doctor_check("login", False, "no stored profile (run `hg login --email <email>` when publishing)", warn_only=True))
     else:
         who = profile.email or profile.auth
         checks.append(_doctor_check("login", True, f"{who} @ {profile.url} ({profile.auth})"))
