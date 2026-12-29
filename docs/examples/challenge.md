@@ -1,3 +1,9 @@
+---
+title: Author a challenge
+description: Walkthrough for building, verifying, and publishing an instance-based web challenge.
+order: 10
+---
+
 # Author a challenge
 
 This walkthrough builds `web-note-01`, a small web challenge on the `web-flask` base. The service listens on HTTP 5000. `run` writes a dynamic flag to `/app/flag.txt`. The app reads that file from a route a player can request. A handout with a fixed flag is [static-challenge.md](static-challenge.md). A tree written by `hg challenge convert` is finished in [convert.md](convert.md).
@@ -260,7 +266,9 @@ The local gate: strict lint, build, run, solver, then cleanup. Prints `verified`
 
 ## Publish
 
-`hg challenge build` leaves `challenges/web/web-note-01:local`. Staff commands talk to `https://hntr-backend.archonlabs.id`. Set `HG_API_URL` for another host. The password is prompted and is not stored.
+`hg challenge build` leaves `challenges/web/web-note-01:local`. By default platform commands talk to `https://api.hunterground.io`. Set `HG_API_URL` for another host. Passwords are prompted and not stored; use `hg login --token` for a fine-grained admin API token.
+
+### Option A: GitHub Actions (GHCR)
 
 Push the tree to `main`. The build workflow publishes `ghcr.io/<owner>/<repo>/challenges-web-web-note-01:<version>` and commits the pin. When that run is green:
 
@@ -270,7 +278,7 @@ hg login --email staff@example.com
 hg challenge push
 ```
 
-Publishing challenge by `hg challenge push` will use the valid docker login sesison. It will push the image we build (according to architecture) on local to the Docker Registry. This action will write the manifest, pointing to the correct image on registry. Alternatively, we can push the repo into GitHub and let the GitHub Actions do the build. Once finish successfully, Action will overwrite the manifest so author should do `git pull` to collects the pin commit then do the usual `hg challenge push`.
+### Option B: manual Docker Hub push
 
 ```sh
 docker login
@@ -294,6 +302,6 @@ It writes the pin under the `web` service. `image.name` stays `challenges/web/we
         digest: sha256:…
 ```
 
-The Hub repository must be public. `hg challenge build` tags the host architecture, so push that image only when the platform nodes run the same one.
+The Hub repository must be public (or otherwise pullable by the platform). `hg challenge build` tags the host architecture, so push an image that matches the platform node architecture.
 
-`hg challenge push` creates or updates the catalogue record and sends `image.registry@image.digest`. It does not upload the image again. A new challenge stays a draft. `--publish` sets the status to published. `private/writeup.md` is sent once it is no longer the scaffold stub.
+`hg challenge push` creates or updates the catalogue record and sends `image.registry@image.digest`. It does **not** upload Docker image layers again. A new challenge stays a draft. `--publish` sets the status to published. `private/writeup.md` is sent once it is no longer the scaffold stub.

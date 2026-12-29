@@ -53,6 +53,9 @@ hg = [
     "templates/**/*",
     "templates/**/.*",
     "templates/**/.*/**",
+    "docsite/bundled/**/*",
+    "docsite/bundled/**/.*",
+    "docsite/bundled/**/.*/**",
 ]
 
 [tool.setuptools.dynamic]

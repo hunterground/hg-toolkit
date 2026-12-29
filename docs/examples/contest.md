@@ -1,6 +1,12 @@
+---
+title: Author a contest
+description: Walkthrough for building a contest tree and deploying it to the platform.
+order: 30
+---
+
 # Author a contest
 
-This walkthrough builds `spring-2026`, an `open` weekend contest that contains the challenge from [challenge.md](challenge.md). A contest written by `hg contest convert` is finished in [convert.md](convert.md). That tree stays `visibility: draft` until someone asks to publish.
+This walkthrough builds `spring-2026`, an `open` weekend contest that contains the challenge from [challenge.md](challenge.md). A contest written by `hg contest convert` is finished in [convert.md](convert.md). This tree stays `visibility: draft` until you intentionally publish it.
 
 A contest is one `contest.yaml` plus one directory per challenge. Every immediate child directory that holds a `challenge.yaml` is included. Scaffold writes the tree outside this repository. The destination must be missing or empty.
 
@@ -26,7 +32,7 @@ spring-2026/
   .gitignore
 ```
 
-`.github/workflows/build.yaml` runs on push to `main`. For each child with `challenge.yaml` it pulls that child's base images, builds, pushes to GHCR, and commits the pins back with `[skip ci]`. A static child is skipped. Pass `--no-ci` to skip the workflow, or delete `.github/` to remove it.
+`.github/workflows/build.yaml` runs on push to `main`. For each child with `challenge.yaml` it pulls that child's base images, builds, pushes to GHCR, and commits the pins back with `[skip ci]`. A static child is skipped. Pass `--no-ci` to skip the workflow, or delete `.github/` to remove it. (Challenge scaffold also writes CI by default unless `--no-ci` is passed.)
 
 `contest.yaml` starts with `visibility: draft` and `description: Replace this description.` `spec.challenges` is omitted until you add it. A draft contest is not published on deploy.
 
@@ -135,7 +141,7 @@ From inside `/path/to/spring-2026`, the same commands work without `--path`.
 
 ## Deploy
 
-Log in once. The password is prompted and is not stored. Tokens go into the OS keychain.
+Log in once. The password is prompted and not stored. Tokens are stored in the local config/profile (and `HG_ACCESS_TOKEN` can override for CI/headless use).
 
 Push the contest to `main`. The build workflow publishes each instance image to GHCR and commits `image.registry` and `image.digest` into that child's `challenge.yaml`. When the run is green:
 
@@ -145,9 +151,9 @@ hg login --email staff@example.com
 hg contest deploy --path /path/to/spring-2026
 ```
 
-`git pull` collects the pin commit. `deploy` reads those pins from the local tree. It does not push git and it does not `docker push`. It creates or updates the contest, pushes each challenge, and uploads handouts built into `dist/`. It sends `image.registry@image.digest`. With `visibility: draft` the contest stays unpublished. Set `visibility: published` before deploy when the contest should go live.
+`git pull` collects the pin commit. `deploy` reads those pins from the local tree. It does not push git and it does not `docker push`. It creates or updates the contest, pushes each challenge record, and uploads handouts built into `dist/`. It sends `image.registry@image.digest`. With `visibility: draft` the contest stays unpublished. Set `visibility: published` before deploy when the contest should go live.
 
-To publish an image from this machine instead, `hg challenge build` must already have produced the `:local` tag and the Docker Hub repository must be public:
+To publish an image from this machine instead, `hg challenge build` must already have produced the `:local` tag and the Docker Hub repository must be public (or platform-pullable):
 
 ```sh
 docker login

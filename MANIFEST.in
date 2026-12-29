@@ -1,0 +1,1 @@
+recursive-include docs *.md *.css *.js *.json *.svg *.png *.jpg *.gif *.txt *.yaml *.yml

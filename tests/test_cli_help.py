@@ -53,6 +53,10 @@ LEAF_COMMANDS = [
     (["challenge", "material"], "Upload the player handout."),
     (["challenge", "convert"], "Turn a directory, git URL, or archive into a challenge tree."),
     (["contest", "convert"], "Turn a repository of challenges into a contest."),
+    (["docs", "list"], "List the available documentation pages."),
+    (["docs", "show"], "Print a documentation page as Markdown."),
+    (["docs", "export"], "Export Markdown docs to a static HTML site or one self-contained HTML file."),
+    (["docs", "serve"], "Serve the documentation locally, rebuilding from Markdown on each request."),
 ]
 
 def _description_column(line: str) -> int:

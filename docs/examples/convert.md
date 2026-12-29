@@ -1,3 +1,9 @@
+---
+title: Convert a challenge
+description: Walkthrough for converting an existing challenge into a HunterGround tree and finishing the port.
+order: 40
+---
+
 # Convert a challenge
 
 This walkthrough turns one existing challenge directory into a HunterGround tree. The convert command writes the manifest, the service template, and `AGENTS.md`. That file is the rest of the conversion: remaining findings, then the port from the snapshot into the template. A solver and a writeup are a later request. A set of challenges is at the end.
@@ -19,23 +25,14 @@ Without `--dest`, the workspace is `~/.local/state/hg/convert/<id>/` and its `tr
 
 Python 3.11 or newer. The commands below assume `pip install -e .` has already put `hg` on `PATH`.
 
-```mermaid
-flowchart TD
-  source[source directory git or archive]
-  convert["hg challenge convert"]
-  review{exit}
-  decision[decision file]
-  tree["dest/id tree and AGENTS.md"]
-  port["lint, and build plus run for an instance"]
-  solve["solver and writeup when asked, then verify"]
-  source --> convert
-  convert --> review
-  review -->|0| tree
-  review -->|2| decision
-  decision --> convert
-  review -->|1| stopNode[stop]
-  tree --> port
-  port --> solve
+```text
+source (dir/git/archive)
+  -> hg challenge convert
+     -> exit 0: tree + AGENTS.md ready to port
+     -> exit 2: review findings, edit decision.draft.json, resume
+     -> exit 1: stop/fix error
+  -> port/lint/build/run as needed
+  -> add solver/writeup when asked, then verify
 ```
 
 ## Convert

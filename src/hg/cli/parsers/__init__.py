@@ -6,6 +6,7 @@ from hg.cli.common            import _HelpParser
 from hg.cli.parsers.account   import add_account_commands
 from hg.cli.parsers.challenge import add_challenge_commands
 from hg.cli.parsers.contest   import add_contest_commands
+from hg.cli.parsers.docs      import add_docs_commands
 from hg.cli.parsers.images    import add_catalog_commands
 from hg.cli.parsers.shell     import add_shell_commands
 from hg.cli.parsers.common    import _flag
@@ -40,6 +41,7 @@ def build_parser() -> _HelpParser:
     add_catalog_commands(sub)
     challenge_sub = add_challenge_commands(sub)
     add_shell_commands(sub)
+    add_docs_commands(sub)
 
     # Conversion commands are registered by the converter module itself.
     add_commands(challenge_sub, contest_sub, _flag)

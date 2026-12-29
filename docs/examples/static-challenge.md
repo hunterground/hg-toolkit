@@ -1,3 +1,9 @@
+---
+title: Author a static challenge
+description: Walkthrough for a handout-only static challenge (no container runtime).
+order: 20
+---
+
 # Author a static challenge
 
 This walkthrough builds `forensic-note-01`, a handout challenge. Players download one file and submit the flag written in that file. There is no container, no base image, and no generated flag. `spec.flags[].content` is the string the platform accepts. A static tree written by `hg challenge convert` is finished in [convert.md](convert.md).
@@ -148,19 +154,19 @@ hg challenge verify
 
 Runs strict lint, the build script, and the solver. Prints `verified`. There is no container to stop. `hg challenge status` prints `static`.
 
-`hg challenge solve` and `hg challenge run` are for a container or scenario. `solve` stops with: a static challenge has no runtime graph to solve against; run the script directly or use `hg challenge verify`.
+`hg challenge solve` works for static challenges too (it builds the handout when needed and runs `scripts.test` locally with no `CHALLENGE_*` runtime env). `hg challenge run` is for container/scenario challenges only; for static challenges it stops with: a static challenge has no runtime graph to run.
 
 ## Publish
 
-Build first so `dist/handout.txt` exists. Staff commands talk to `https://hntr-backend.archonlabs.id`. Set `HG_API_URL` for another host. The password is prompted and is not stored.
+Build first so `dist/handout.txt` exists. By default platform commands talk to `https://api.hunterground.io`. Set `HG_API_URL` for another host. The password is prompted and not stored.
 
 ```sh
 hg login --email staff@example.com
 hg challenge push
 ```
 
-`push` creates or updates the catalogue record and uploads `dist/handout.txt`. The record has `requires_instance: false` and `flag_mode: static`. The flag sent is `flag{static-note}`. A new challenge stays a draft. `--publish` sets the status to published. Pass no `--image`.
+`push` creates or updates the catalogue record and uploads `dist/handout.txt` when a build-source handout is available. The record has `requires_instance: false` and `flag_mode: static`. The flag sent is `flag{static-note}`. A new challenge stays a draft. `--publish` sets the status to published. Pass no `--image`.
 
 `hg challenge material` uploads the handout again after the record exists.
 
-A handout up to 25 MB is sent in one request. A larger one, up to 10 GB, is sent straight to storage in 64 MB parts and the command prints each part as it lands. A part that fails is sent again without restarting the others. If the upload cannot finish, it is aborted and nothing is attached; run the command again to start over. Several `spec.files` are zipped first, so the zip is what the limit applies to.
+A handout up to 25 MB is sent in one request. A larger one, up to 10 GB, is sent with a signed multipart upload and the command reports uploaded parts. A failed part is retried without restarting the whole upload. If the upload cannot finish, it is aborted and nothing is attached; run the command again. Several `spec.files` are zipped first, so the zip is what the size limit applies to.
